@@ -47,6 +47,15 @@ add_filter('basic-admin_before_admin_links', static function (array $links): arr
 add_action('controller', static function (): void {
     $request = new \Core\Request;
     $postdata = $request->posted() ? $request->post() : [];
+    $momopayAjaxGrid = (string)($_GET['momopay_ajax'] ?? '') === 'grid';
+    $isMomopayBackofficeRequest = URL(1) === 'back_office'
+        && (string)($_GET['vault_section'] ?? '') === 'momopay';
+    $isMomopayVaultRequest = URL(1) === 'vaults'
+        && ((string)($_GET['tab'] ?? '') === 'momopay' || URL(2) === 'momopay');
+    if ($momopayAjaxGrid && ($isMomopayBackofficeRequest || $isMomopayVaultRequest)) {
+        vaults_render_momopay_page($isMomopayBackofficeRequest, URL(2) === 'operations', true);
+        exit;
+    }
     $momopayActions = [
         'setup_vault', 'create_branch_vault', 'initiate_transfer', 'edit_transfer', 'cancel_transfer', 'first_party_submit',
         'recipient_review', 'retry_notification', 'submit_reconciliation', 'review_reconciliation', 'close_reconciliation',
@@ -525,15 +534,44 @@ function vaults_render_page(bool $isOperationsView = false, bool $isEmbeddedView
     }
 }
 
-function vaults_render_momopay_page(bool $isEmbeddedView = false, bool $isOperationsView = false): void
+function vaults_render_momopay_page(
+    bool $isEmbeddedView = false,
+    bool $isOperationsView = false,
+    bool $isAjaxGridRequest = false
+): void
 {
     $session = \get_session();
     $userId = (int)($session->id ?? 0);
     if ($userId <= 0) {
+        if ($isAjaxGridRequest) {
+            http_response_code(401);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['error' => 'Sign in to access Momopay e-Vault.']);
+            return;
+        }
         \render_app_error_screen(401, 'Sign in to access Momopay e-Vault', 'Your session may have expired. Sign in again to continue.', ROOT . '/login', 'Go to login');
         return;
     }
     try {
+        $momopayGridName = in_array((string)($_GET['grid'] ?? ''), ['transfers', 'statement'], true)
+            ? (string)$_GET['grid']
+            : '';
+        if ($isAjaxGridRequest && $momopayGridName === '') {
+            http_response_code(400);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['error' => 'Select a valid Momopay list.']);
+            return;
+        }
+        $momopayGridPage = max(1, (int)($_GET['page'] ?? 1));
+        $momopayGridPageSize = max(1, min(100, (int)($_GET['page_size'] ?? 25)));
+        $momopayGridFilters = [
+            'search' => trim(substr((string)($_GET['search'] ?? ''), 0, 100)),
+            'status' => trim((string)($_GET['status'] ?? '')),
+            'type' => trim((string)($_GET['type'] ?? '')),
+            'direction' => trim((string)($_GET['direction'] ?? '')),
+            'date_from' => trim((string)($_GET['date_from'] ?? '')),
+            'date_to' => trim((string)($_GET['date_to'] ?? '')),
+        ];
         $momopayManagementHome = $isOperationsView && \Vaults\canManage() && (int)($_GET['branch_id'] ?? 0) <= 0;
         $momopayBranches = $momopayManagementHome ? \Vaults\Momopay\branchVaultRows() : [];
         $momopayBranchId = \Vaults\Momopay\branchIdForUser($userId);
@@ -548,16 +586,38 @@ function vaults_render_momopay_page(bool $isEmbeddedView = false, bool $isOperat
                 }
             }
             if (!$branchRow || empty($branchRow->vault_id) || !(int)$branchRow->vault_active) {
+                if ($isAjaxGridRequest) {
+                    http_response_code(404);
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode(['error' => 'The branch Momopay e-Vault could not be found.']);
+                    return;
+                }
                 \render_app_error_screen(404, 'Branch e-Vault not found', 'Create an e-Vault for this branch from the Momopay e-Vaults list before opening it.', ROOT . '/admin/vaults/operations?tab=momopay', 'Back to branch e-Vaults');
                 return;
             }
             $momopayBranchId = $momopayTargetBranchId;
         }
         if (!$momopayManagementHome && $momopayBranchId <= 0) {
+            if ($isAjaxGridRequest) {
+                http_response_code(403);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode(['error' => 'A branch assignment is required to access this e-Vault.']);
+                return;
+            }
             \render_app_error_screen(403, 'Branch assignment required', 'Momopay e-Vault is available to staff assigned to a branch. Ask an administrator to update your profile.', ROOT . '/admin', 'Return to dashboard');
             return;
         }
-        $momopaySummary = $momopayManagementHome ? null : \Vaults\Momopay\branchSummary($momopayBranchId);
+        if ($isAjaxGridRequest && $momopayManagementHome) {
+            http_response_code(400);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['error' => 'Open a branch e-Vault before requesting its activity.']);
+            return;
+        }
+        $momopaySummary = $momopayManagementHome
+            ? null
+            : ($isAjaxGridRequest
+                ? ['vault' => \Vaults\Momopay\vaultForBranch($momopayBranchId)]
+                : \Vaults\Momopay\branchSummary($momopayBranchId));
         $momopayVault = $momopaySummary['vault'] ?? null;
         $momopayBranchName = (string)($momopayVault->branch_name ?? '');
         $momopayStaff = [];
@@ -569,34 +629,85 @@ function vaults_render_momopay_page(bool $isEmbeddedView = false, bool $isOperat
         $momopayMovements = [];
         $momopayNotifications = [];
         $momopayAuditEvents = [];
+        $momopayVarianceTrend = [];
+        $momopayTransferTotal = 0;
+        $momopayMovementTotal = 0;
+        $momopayPendingTransfersTotal = 0;
         if ($momopayManagementHome) {
             $momopayBranchName = 'Branch e-Vault directory';
         } elseif ($momopayVault) {
-            $momopayTransferStaff = array_values(array_filter(
-                \Vaults\Momopay\branchStaffWithTodayCashdrawer($momopayBranchId),
-                static function ($staff): bool {
-                    return !\Vaults\userHasHigherRole((int)$staff->id);
-                }
-            ));
-            $momopayStaff = array_values(array_filter(
-                \Vaults\Momopay\branchStaff($momopayBranchId),
-                static function ($staff): bool {
-                    return !\Vaults\userHasHigherRole((int)$staff->id);
-                }
-            ));
-            $momopayMtnAccounts = array_values(array_filter(
-                \Vaults\Momopay\staffMtnAccountsWithTodayCashdrawer($momopayBranchId),
-                static function ($account): bool {
-                    return !\Vaults\userHasHigherRole((int)$account->user_id);
-                }
-            ));
-            $momopayHigherRoles = \Vaults\Momopay\higherRoleUsers($momopayBranchId);
-            $momopayTransfers = \Vaults\Momopay\transferRows($momopayBranchId);
-            $momopayReconciliations = \Vaults\Momopay\reconciliationRows($momopayBranchId);
-            $momopayMovements = \Vaults\Momopay\movementRows((int)$momopayVault->id);
-            $momopayNotifications = \Vaults\Momopay\notificationRows($momopayBranchId);
-            $momopayAuditEvents = \Vaults\Momopay\auditRows($momopayBranchId);
+            if (!$isAjaxGridRequest || $momopayGridName === 'transfers') {
+                $momopayTransferStaff = array_values(array_filter(
+                    \Vaults\Momopay\branchStaffWithTodayCashdrawer($momopayBranchId),
+                    static function ($staff): bool {
+                        return !\Vaults\userHasHigherRole((int)$staff->id);
+                    }
+                ));
+                $momopayMtnAccounts = array_values(array_filter(
+                    \Vaults\Momopay\staffMtnAccountsWithTodayCashdrawer($momopayBranchId),
+                    static function ($account): bool {
+                        return !\Vaults\userHasHigherRole((int)$account->user_id);
+                    }
+                ));
+            }
+            if (!$isAjaxGridRequest) {
+                $momopayStaff = array_values(array_filter(
+                    \Vaults\Momopay\branchStaff($momopayBranchId),
+                    static function ($staff): bool {
+                        return !\Vaults\userHasHigherRole((int)$staff->id);
+                    }
+                ));
+                $momopayHigherRoles = \Vaults\Momopay\higherRoleUsers($momopayBranchId);
+            }
+            if (!$isAjaxGridRequest || $momopayGridName === 'transfers') {
+                $momopayTransferTotal = \Vaults\Momopay\transferRowsCount(
+                    $momopayBranchId,
+                    $momopayGridName === 'transfers' ? $momopayGridFilters : []
+                );
+            }
+            if (!$isAjaxGridRequest || $momopayGridName === 'statement') {
+                $momopayMovementTotal = \Vaults\Momopay\movementRowsCount(
+                    (int)$momopayVault->id,
+                    $momopayGridName === 'statement' ? $momopayGridFilters : []
+                );
+            }
+            if (!$isAjaxGridRequest) {
+                $momopayPendingTransfersTotal = \Vaults\Momopay\pendingTransferCount($momopayBranchId);
+            }
+            if ($isAjaxGridRequest) {
+                $requestedTotal = $momopayGridName === 'transfers' ? $momopayTransferTotal : $momopayMovementTotal;
+                $lastPage = max(1, (int)ceil($requestedTotal / $momopayGridPageSize));
+                $momopayGridPage = min($momopayGridPage, $lastPage);
+            }
+            if (!$isAjaxGridRequest || $momopayGridName === 'transfers') {
+                $momopayTransfers = \Vaults\Momopay\transferRows(
+                    $momopayBranchId,
+                    $isAjaxGridRequest ? $momopayGridPageSize : 25,
+                    $isAjaxGridRequest ? ($momopayGridPage - 1) * $momopayGridPageSize : 0,
+                    $momopayGridName === 'transfers' ? $momopayGridFilters : []
+                );
+            }
+            if (!$isAjaxGridRequest) {
+                $momopayReconciliations = \Vaults\Momopay\reconciliationRows($momopayBranchId);
+                $momopayMovements = \Vaults\Momopay\movementRows((int)$momopayVault->id, 25);
+                $momopayNotifications = \Vaults\Momopay\notificationRows($momopayBranchId);
+                $momopayAuditEvents = \Vaults\Momopay\auditRows($momopayBranchId);
+                $momopayVarianceTrend = \Vaults\Momopay\monthlyVarianceTrend($momopayBranchId);
+            } elseif ($momopayGridName === 'statement') {
+                $momopayMovements = \Vaults\Momopay\movementRows(
+                    (int)$momopayVault->id,
+                    $momopayGridPageSize,
+                    ($momopayGridPage - 1) * $momopayGridPageSize,
+                    $momopayGridFilters
+                );
+            }
         } else {
+            if ($isAjaxGridRequest) {
+                http_response_code(404);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode(['error' => 'The branch Momopay e-Vault could not be found.']);
+                return;
+            }
             $branchDb = new \Core\Database;
             $branchRows = $branchDb->query('SELECT name FROM branches WHERE id = :id LIMIT 1', ['id' => $momopayBranchId]) ?: [];
             $momopayBranchName = (string)($branchRows[0]->name ?? 'Your branch');
@@ -612,9 +723,36 @@ function vaults_render_momopay_page(bool $isEmbeddedView = false, bool $isOperat
             : ROOT . '/admin/vaults' . ($isOperationsView ? '/operations' : '') . '?tab=momopay';
         $momopayIsEmbedded = $isEmbeddedView;
         $pageTitle = 'Momopay e-Vault';
+        if ($isAjaxGridRequest) {
+            ob_start();
+            try {
+                require __DIR__ . '/views/momopay.php';
+                $html = ob_get_clean();
+            } catch (\Throwable $e) {
+                ob_end_clean();
+                throw $e;
+            }
+            $html = \Vaults\Momopay\gridResponseFragment($html, $momopayGridName);
+            header('Cache-Control: no-store, private');
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode([
+                'html' => $html,
+                'grid' => $momopayGridName,
+                'page' => $momopayGridPage,
+                'page_size' => $momopayGridPageSize,
+                'total' => $momopayGridName === 'transfers' ? $momopayTransferTotal : $momopayMovementTotal,
+            ], JSON_UNESCAPED_SLASHES);
+            return;
+        }
         require __DIR__ . '/views/momopay.php';
     } catch (\Throwable $e) {
         error_log('[vaults] Momopay page load failed: ' . $e->getMessage());
+        if ($isAjaxGridRequest) {
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['error' => 'The Momopay list could not be loaded. Please try again.']);
+            return;
+        }
         \render_app_error_screen(500, 'Momopay e-Vault unavailable', 'The branch e-Vault could not be loaded. Please try again or contact an administrator.', ROOT . '/admin', 'Return to dashboard');
     }
 }

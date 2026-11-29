@@ -476,13 +476,32 @@ function notificationRows(int $branchId, int $limit = 30): array
     $rows = $db->query(
         "SELECT n.*, u.first_name AS recipient_first_name, u.last_name AS recipient_last_name,
                 CASE
-                    WHEN n.result_status <> 'sent' AND n.record_type = 'transfer'
+                    WHEN n.result_status <> 'sent' AND n.sent_count = 0
+                     AND NOT EXISTS (
+                         SELECT 1 FROM momopay_notification_attempts newer
+                         WHERE newer.branch_id = n.branch_id
+                           AND newer.record_type = n.record_type
+                           AND newer.record_id = n.record_id
+                           AND (newer.date_created > n.date_created
+                             OR (newer.date_created = n.date_created AND newer.id > n.id))
+                     )
+                     AND n.record_type = 'transfer'
                      AND ((t.status = 'Pending First Party' AND n.recipient_id = t.first_party_id)
                        OR (t.status = 'Pending Second Party' AND n.recipient_id = t.recipient_user_id))
                     THEN 1
-                    WHEN n.result_status <> 'sent' AND n.record_type = 'end-of-day reconciliation'
+                    WHEN n.result_status <> 'sent' AND n.sent_count = 0
+                     AND NOT EXISTS (
+                         SELECT 1 FROM momopay_notification_attempts newer
+                         WHERE newer.branch_id = n.branch_id
+                           AND newer.record_type = n.record_type
+                           AND newer.record_id = n.record_id
+                           AND (newer.date_created > n.date_created
+                             OR (newer.date_created = n.date_created AND newer.id > n.id))
+                     )
+                     AND n.record_type = 'end-of-day reconciliation'
                      AND ((r.status = 'Pending Second Party' AND n.recipient_id = r.second_party_id)
-                       OR (r.status = 'Pending Higher Role' AND n.recipient_id = r.assigned_higher_role_id))
+                       OR (r.status = 'Pending Higher Role' AND n.recipient_id = r.assigned_higher_role_id)
+                       OR (r.status = 'Rejected' AND n.recipient_id = r.submitted_by))
                     THEN 1
                     ELSE 0
                 END AS retry_available
@@ -549,13 +568,32 @@ function notificationRetryIsCurrent(int $branchId, int $attemptId, int $recipien
     $db = new Database;
     $rows = $db->query(
         "SELECT CASE
-            WHEN n.result_status <> 'sent' AND n.record_type = 'transfer'
+            WHEN n.result_status <> 'sent' AND n.sent_count = 0
+             AND NOT EXISTS (
+                 SELECT 1 FROM momopay_notification_attempts newer
+                 WHERE newer.branch_id = n.branch_id
+                   AND newer.record_type = n.record_type
+                   AND newer.record_id = n.record_id
+                   AND (newer.date_created > n.date_created
+                     OR (newer.date_created = n.date_created AND newer.id > n.id))
+             )
+             AND n.record_type = 'transfer'
              AND ((t.status = 'Pending First Party' AND n.recipient_id = t.first_party_id)
                OR (t.status = 'Pending Second Party' AND n.recipient_id = t.recipient_user_id))
             THEN 1
-            WHEN n.result_status <> 'sent' AND n.record_type = 'end-of-day reconciliation'
+            WHEN n.result_status <> 'sent' AND n.sent_count = 0
+             AND NOT EXISTS (
+                 SELECT 1 FROM momopay_notification_attempts newer
+                 WHERE newer.branch_id = n.branch_id
+                   AND newer.record_type = n.record_type
+                   AND newer.record_id = n.record_id
+                   AND (newer.date_created > n.date_created
+                     OR (newer.date_created = n.date_created AND newer.id > n.id))
+             )
+             AND n.record_type = 'end-of-day reconciliation'
              AND ((r.status = 'Pending Second Party' AND n.recipient_id = r.second_party_id)
-               OR (r.status = 'Pending Higher Role' AND n.recipient_id = r.assigned_higher_role_id))
+               OR (r.status = 'Pending Higher Role' AND n.recipient_id = r.assigned_higher_role_id)
+               OR (r.status = 'Rejected' AND n.recipient_id = r.submitted_by))
             THEN 1
             ELSE 0
          END AS retry_available
@@ -565,7 +603,7 @@ function notificationRetryIsCurrent(int $branchId, int $attemptId, int $recipien
          LEFT JOIN momopay_reconciliations r
            ON n.record_type = 'end-of-day reconciliation' AND r.id = n.record_id AND r.branch_id = n.branch_id
          WHERE n.id = :attempt_id AND n.branch_id = :branch_id AND n.recipient_id = :recipient_id
-           AND n.result_status <> 'sent'
+           AND n.result_status <> 'sent' AND n.sent_count = 0
          LIMIT 1",
         ['attempt_id' => $attemptId, 'branch_id' => $branchId, 'recipient_id' => $recipientId]
     ) ?: [];
@@ -763,6 +801,51 @@ function branchSummary(int $branchId): ?array
     ];
 }
 
+function monthlyVarianceTrend(int $branchId, int $months = 6): array
+{
+    if ($branchId <= 0) {
+        return [];
+    }
+    ensureSchema();
+    $months = max(1, min(24, $months));
+    $currentMonth = strtotime(date('Y-m-01'));
+    $startMonth = date('Y-m-01', strtotime('-' . ($months - 1) . ' months', $currentMonth));
+    $db = new Database;
+    $rows = $db->query(
+        "SELECT DATE_FORMAT(reconciliation_date, '%Y-%m') AS month_key,
+                COUNT(*) AS reconciliation_count,
+                COALESCE(SUM(ABS(counted_balance - system_balance)), 0) AS total_abs_variance,
+                COALESCE(SUM(counted_balance - system_balance), 0) AS net_variance
+         FROM momopay_reconciliations
+         WHERE branch_id = :branch_id AND status = 'Closed'
+           AND reconciliation_date >= :start_month
+         GROUP BY DATE_FORMAT(reconciliation_date, '%Y-%m')
+         ORDER BY month_key",
+        ['branch_id' => $branchId, 'start_month' => $startMonth]
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to load Momopay reconciliation variance trend: ' . $db->error);
+    }
+
+    $byMonth = [];
+    foreach ($rows as $row) {
+        $byMonth[(string)$row->month_key] = $row;
+    }
+    $trend = [];
+    for ($offset = $months - 1; $offset >= 0; $offset--) {
+        $monthKey = date('Y-m', strtotime('-' . $offset . ' months', $currentMonth));
+        $row = $byMonth[$monthKey] ?? null;
+        $trend[] = (object)[
+            'month_key' => $monthKey,
+            'month_label' => date('M Y', strtotime($monthKey . '-01')),
+            'reconciliation_count' => (int)($row->reconciliation_count ?? 0),
+            'total_abs_variance' => (float)($row->total_abs_variance ?? 0),
+            'net_variance' => (float)($row->net_variance ?? 0),
+        ];
+    }
+    return $trend;
+}
+
 function recordSourceAmount(int $branchId, string $sourceType, int $sourceId, float $amount, int $actorId, string $memo): void
 {
     if ($branchId <= 0 || $sourceId <= 0 || $actorId <= 0 || !is_finite($amount)) {
@@ -942,10 +1025,12 @@ function cashdrawerPanelHtml(int $branchId): string
     return $html . '</div></section>';
 }
 
-function movementRows(int $vaultId, int $limit = 50): array
+function movementRows(int $vaultId, int $limit = 50, int $offset = 0, array $filters = []): array
 {
     ensureSchema();
     $limit = max(1, min(100, $limit));
+    $offset = max(0, $offset);
+    [$where, $params] = movementGridWhere($vaultId, $filters);
     $db = new Database;
     $rows = $db->query(
         "SELECT m.*, u.first_name, u.last_name,
@@ -962,10 +1047,10 @@ function movementRows(int $vaultId, int $limit = 50): array
            ON m.movement_type = 'transfer' AND m.source_type = 'transfer' AND t.id = m.source_id
          LEFT JOIN users f ON f.id = t.first_party_id
          LEFT JOIN users r ON r.id = t.recipient_user_id
-         WHERE m.vault_id = :vault_id AND m.amount <> 0
+         WHERE {$where}
          ORDER BY m.date_created DESC, m.id DESC
-         LIMIT {$limit}",
-        ['vault_id' => $vaultId]
+         LIMIT {$limit} OFFSET {$offset}",
+        $params
     ) ?: [];
     if ($db->has_error) {
         throw new \RuntimeException('Unable to load Momopay e-Vault activity: ' . $db->error);
@@ -973,9 +1058,69 @@ function movementRows(int $vaultId, int $limit = 50): array
     return $rows;
 }
 
-function transferRows(int $branchId): array
+function movementRowsCount(int $vaultId, array $filters = []): int
 {
     ensureSchema();
+    [$where, $params] = movementGridWhere($vaultId, $filters);
+    $db = new Database;
+    $rows = $db->query(
+        "SELECT COUNT(*) AS total
+         FROM momopay_movements m
+         LEFT JOIN users u ON u.id = m.created_by
+         WHERE {$where}",
+        $params
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to count Momopay e-Vault activity: ' . $db->error);
+    }
+    return (int)($rows[0]->total ?? 0);
+}
+
+function movementGridWhere(int $vaultId, array $filters): array
+{
+    $where = ['m.vault_id = :vault_id', 'm.amount <> 0'];
+    $params = ['vault_id' => $vaultId];
+    $search = trim(substr((string)($filters['search'] ?? ''), 0, 100));
+    if ($search !== '') {
+        $where[] = "(CAST(m.id AS CHAR) LIKE :search_id
+            OR CAST(m.source_id AS CHAR) LIKE :search_source
+            OR m.memo LIKE :search_memo
+            OR m.movement_type LIKE :search_type
+            OR CONCAT_WS(' ', u.first_name, u.last_name) LIKE :search_user)";
+        foreach (['id', 'source', 'memo', 'type', 'user'] as $searchField) {
+            $params['search_' . $searchField] = '%' . $search . '%';
+        }
+    }
+    $type = trim((string)($filters['type'] ?? ''));
+    if (in_array($type, ['ezwich_transfer', 'ezwich_withdrawal', 'commission', 'transfer'], true)) {
+        $where[] = 'm.movement_type = :movement_type';
+        $params['movement_type'] = $type;
+    }
+    $direction = trim((string)($filters['direction'] ?? ''));
+    if ($direction === 'in') {
+        $where[] = 'm.amount > 0';
+    } elseif ($direction === 'out') {
+        $where[] = 'm.amount < 0';
+    }
+    $dateFrom = validMomopayGridDate($filters['date_from'] ?? '');
+    if ($dateFrom !== '') {
+        $where[] = 'm.date_created >= :date_from';
+        $params['date_from'] = $dateFrom . ' 00:00:00';
+    }
+    $dateTo = validMomopayGridDate($filters['date_to'] ?? '');
+    if ($dateTo !== '') {
+        $where[] = 'm.date_created < :date_to';
+        $params['date_to'] = date('Y-m-d', strtotime($dateTo . ' +1 day')) . ' 00:00:00';
+    }
+    return [implode(' AND ', $where), $params];
+}
+
+function transferRows(int $branchId, int $limit = 25, int $offset = 0, array $filters = []): array
+{
+    ensureSchema();
+    $limit = max(1, min(100, $limit));
+    $offset = max(0, $offset);
+    [$where, $params] = transferGridWhere($branchId, $filters);
     $db = new Database;
     $rows = $db->query(
         "SELECT t.*,
@@ -995,16 +1140,136 @@ function transferRows(int $branchId): array
          LEFT JOIN users f ON f.id = t.first_party_id
          LEFT JOIN users r ON r.id = t.recipient_user_id
          LEFT JOIN users reviewer ON reviewer.id = t.reviewed_by
-         WHERE t.branch_id = :branch_id
+         WHERE {$where}
          ORDER BY CASE WHEN t.status IN ('Pending First Party', 'Pending Second Party') THEN 0 ELSE 1 END,
                   waiting_hours DESC, t.date_created DESC, t.id DESC
-         LIMIT 50",
-        ['branch_id' => $branchId]
+         LIMIT {$limit} OFFSET {$offset}",
+        $params
     ) ?: [];
     if ($db->has_error) {
         throw new \RuntimeException('Unable to load branch Momopay transfers: ' . $db->error);
     }
     return $rows;
+}
+
+function transferRowsCount(int $branchId, array $filters = []): int
+{
+    ensureSchema();
+    [$where, $params] = transferGridWhere($branchId, $filters);
+    $db = new Database;
+    $rows = $db->query(
+        "SELECT COUNT(*) AS total
+         FROM momopay_transfers t
+         LEFT JOIN users i ON i.id = t.initiated_by
+         LEFT JOIN users f ON f.id = t.first_party_id
+         LEFT JOIN users r ON r.id = t.recipient_user_id
+         WHERE {$where}",
+        $params
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to count branch Momopay transfers: ' . $db->error);
+    }
+    return (int)($rows[0]->total ?? 0);
+}
+
+function transferGridWhere(int $branchId, array $filters): array
+{
+    $where = ['t.branch_id = :branch_id'];
+    $params = ['branch_id' => $branchId];
+    $search = trim(substr((string)($filters['search'] ?? ''), 0, 100));
+    if ($search !== '') {
+        $where[] = "(CAST(t.id AS CHAR) LIKE :search_id
+            OR CAST(t.amount AS CHAR) LIKE :search_amount
+            OR t.recipient_mtn_number LIKE :search_phone
+            OR t.notes LIKE :search_notes
+            OR CONCAT_WS(' ', i.first_name, i.last_name) LIKE :search_initiator
+            OR CONCAT_WS(' ', f.first_name, f.last_name) LIKE :search_sender
+            OR CONCAT_WS(' ', r.first_name, r.last_name) LIKE :search_recipient)";
+        foreach (['id', 'amount', 'phone', 'notes', 'initiator', 'sender', 'recipient'] as $searchField) {
+            $params['search_' . $searchField] = '%' . $search . '%';
+        }
+    }
+    $status = trim((string)($filters['status'] ?? ''));
+    if (in_array($status, ['Pending First Party', 'Pending Second Party', 'Approved', 'Rejected'], true)) {
+        $where[] = 't.status = :status';
+        $params['status'] = $status;
+    }
+    $dateFrom = validMomopayGridDate($filters['date_from'] ?? '');
+    if ($dateFrom !== '') {
+        $where[] = 't.date_created >= :date_from';
+        $params['date_from'] = $dateFrom . ' 00:00:00';
+    }
+    $dateTo = validMomopayGridDate($filters['date_to'] ?? '');
+    if ($dateTo !== '') {
+        $where[] = 't.date_created < :date_to';
+        $params['date_to'] = date('Y-m-d', strtotime($dateTo . ' +1 day')) . ' 00:00:00';
+    }
+    return [implode(' AND ', $where), $params];
+}
+
+function validMomopayGridDate($value): string
+{
+    $value = trim((string)$value);
+    $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+    return $date && $date->format('Y-m-d') === $value ? $value : '';
+}
+
+function gridResponseFragment(string $html, string $grid): string
+{
+    if (!in_array($grid, ['transfers', 'statement'], true) || !class_exists(\DOMDocument::class)) {
+        throw new \RuntimeException('Unable to build the Momopay list response.');
+    }
+
+    $document = new \DOMDocument('1.0', 'UTF-8');
+    $previousErrorMode = libxml_use_internal_errors(true);
+    try {
+        $loaded = $document->loadHTML(
+            '<?xml encoding="UTF-8">' . $html,
+            LIBXML_NONET | LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD
+        );
+    } finally {
+        libxml_clear_errors();
+        libxml_use_internal_errors($previousErrorMode);
+    }
+    if (!$loaded) {
+        throw new \RuntimeException('Unable to parse the Momopay list response.');
+    }
+
+    $xpath = new \DOMXPath($document);
+    $tables = $xpath->query('//table[@data-momopay-grid="' . $grid . '"]');
+    $table = $tables ? $tables->item(0) : null;
+    if (!$table) {
+        throw new \RuntimeException('The Momopay list response did not contain its table.');
+    }
+
+    $fragment = $document->saveHTML($table);
+    $modalPrefix = $grid === 'transfers' ? 'transfer-' : 'statement-';
+    $modals = $xpath->query('//*[@data-momopay-modal]');
+    if ($modals) {
+        foreach ($modals as $modal) {
+            if ($modal instanceof \DOMElement
+                && str_starts_with($modal->getAttribute('data-momopay-modal'), $modalPrefix)) {
+                $fragment .= $document->saveHTML($modal);
+            }
+        }
+    }
+    return $fragment;
+}
+
+function pendingTransferCount(int $branchId): int
+{
+    ensureSchema();
+    $db = new Database;
+    $rows = $db->query(
+        "SELECT COUNT(*) AS total
+         FROM momopay_transfers
+         WHERE branch_id = :branch_id AND status IN ('Pending First Party', 'Pending Second Party')",
+        ['branch_id' => $branchId]
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to count pending branch Momopay transfers: ' . $db->error);
+    }
+    return (int)($rows[0]->total ?? 0);
 }
 
 function reconciliationRows(int $branchId): array

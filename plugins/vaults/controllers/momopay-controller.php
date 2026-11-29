@@ -275,6 +275,10 @@ try {
         if (!\Vaults\canManage() || !$db->beginTransaction()) {
             throw new \RuntimeException('Only the initiating higher-role user can edit a pending transfer.');
         }
+        $db->query('SELECT id FROM momopay_vaults WHERE id = :id FOR UPDATE', ['id' => $vaultId]);
+        if ($db->has_error) {
+            throw new \RuntimeException('Unable to lock the e-Vault while editing the reserved transfer amount.');
+        }
         $transferRows = $db->query(
             "SELECT * FROM momopay_transfers
              WHERE id = :id AND branch_id = :branch_id AND initiated_by = :initiated_by
@@ -543,6 +547,10 @@ try {
         if (!$db->beginTransaction()) {
             throw new \RuntimeException('Unable to start recipient review.');
         }
+        $db->query('SELECT id FROM momopay_vaults WHERE id = :id FOR UPDATE', ['id' => $vaultId]);
+        if ($db->has_error) {
+            throw new \RuntimeException('Unable to lock the e-Vault while reviewing this transfer.');
+        }
         $transferRows = $db->query(
             'SELECT * FROM momopay_transfers
              WHERE id = :id AND branch_id = :branch_id AND recipient_user_id = :recipient_id
@@ -583,7 +591,6 @@ try {
         }
         $request = new \Core\Request;
         $recipientProof = $uploadMomopayProof($request, 'recipient_proof');
-        $db->query('SELECT id FROM momopay_vaults WHERE id = :id FOR UPDATE', ['id' => (int)$transfer->vault_id]);
         $balanceRows = $db->query(
             'SELECT COALESCE(SUM(amount), 0) AS balance FROM momopay_movements WHERE vault_id = :vault_id',
             ['vault_id' => (int)$transfer->vault_id]

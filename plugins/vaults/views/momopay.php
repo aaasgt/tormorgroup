@@ -23,6 +23,11 @@ $momopayReconciliations = $momopayReconciliations ?? [];
 $momopayMovements = $momopayMovements ?? [];
 $momopayNotifications = $momopayNotifications ?? [];
 $momopayAuditEvents = $momopayAuditEvents ?? [];
+$momopayVarianceTrend = $momopayVarianceTrend ?? [];
+$momopayTrendMax = 0.0;
+foreach ($momopayVarianceTrend as $varianceMonth) {
+    $momopayTrendMax = max($momopayTrendMax, (float)($varianceMonth->total_abs_variance ?? 0));
+}
 $momopayIsEmbedded = !empty($momopayIsEmbedded);
 $momopaySection = $momopayIsEmbedded
     ? (string)($_GET['momopay_section'] ?? 'statement')
@@ -41,12 +46,12 @@ foreach ($momopayReconciliations as $reconciliation) {
         break;
     }
 }
-$momopayPendingTransfers = count(array_filter(
+$momopayPendingTransfers = (int)($momopayPendingTransfersTotal ?? count(array_filter(
     $momopayTransfers,
     static function ($transfer): bool {
         return in_array((string)$transfer->status, ['Pending First Party', 'Pending Second Party'], true);
     }
-));
+)));
 $momopayAvgCompletionMinutes = (int)round((float)($momopaySummary['avg_completion_minutes'] ?? 0));
 $momopayAvgCompletionLabel = $momopayAvgCompletionMinutes > 0
     ? ($momopayAvgCompletionMinutes >= 1440
@@ -135,6 +140,9 @@ $momopayCurrentUrl = $momopayIsEmbedded
     .momopay-proof-preview--compact img { height:3.25rem; border-radius:.4rem; }
     .momopay-proof-preview--compact span { font-size:.65rem; }
     .momopay-audit-json { max-height:16rem; overflow:auto; margin:.4rem 0 0; padding:.65rem; border-radius:.5rem; color:var(--bs-body-color); background:var(--bs-tertiary-bg); font-size:.75rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .momopay-trend-row { display:grid; grid-template-columns:4.5rem minmax(4rem,1fr) auto; align-items:center; gap:.65rem; padding:.45rem 0; }
+    .momopay-trend-track { height:.5rem; overflow:hidden; border-radius:999px; background:var(--bs-secondary-bg); }
+    .momopay-trend-bar { display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,#f59e0b,#0f766e); }
     .momopay-image-viewer { position:fixed; z-index:1110; inset:0; display:none; align-items:center; justify-content:center; padding:1rem; background:rgba(2,6,23,.9); }
     .momopay-image-viewer.is-open { display:flex; }
     .momopay-image-viewer-content { display:flex; flex-direction:column; align-items:center; width:min(100%,70rem); max-height:100%; gap:.75rem; }
@@ -349,11 +357,18 @@ $momopayCurrentUrl = $momopayIsEmbedded
                     <div><h2 class="h5 mb-1"><i class="fa fa-paper-plane text-warning me-1" aria-hidden="true"></i> Transfer workflow</h2><div class="small text-muted">The e-Vault is debited after the recipient confirms MTN credit.</div></div>
                     <?php if ($momopayIsManager): ?><button class="btn btn-primary btn-sm text-nowrap" type="button" data-momopay-open="new-transfer"><i class="fa fa-plus me-1" aria-hidden="true"></i> New transfer</button><?php endif; ?>
                 </div>
+                <div class="momopay-grid-controls row g-2 align-items-end p-3 border-bottom" data-momopay-grid-controls="transfers">
+                    <div class="col-12 col-lg"><label class="form-label small mb-1" for="momopayTransferSearch">Search transfers</label><input class="form-control form-control-sm" id="momopayTransferSearch" type="search" placeholder="Reference, staff, MTN number…" data-momopay-filter="search"></div>
+                    <div class="col-6 col-lg-3"><label class="form-label small mb-1" for="momopayTransferStatus">Status</label><select class="form-select form-select-sm" id="momopayTransferStatus" data-momopay-filter="status"><option value="">All statuses</option><option>Pending First Party</option><option>Pending Second Party</option><option>Approved</option><option>Rejected</option></select></div>
+                    <div class="col-6 col-lg-2"><label class="form-label small mb-1" for="momopayTransferFrom">From</label><input class="form-control form-control-sm" id="momopayTransferFrom" type="date" data-momopay-filter="date-from"></div>
+                    <div class="col-6 col-lg-2"><label class="form-label small mb-1" for="momopayTransferTo">To</label><input class="form-control form-control-sm" id="momopayTransferTo" type="date" data-momopay-filter="date-to"></div>
+                    <div class="col-12 col-lg-auto"><button class="btn btn-outline-secondary btn-sm w-100" type="button" data-momopay-filter-reset><i class="fa fa-rotate-left me-1" aria-hidden="true"></i>Clear filters</button></div>
+                </div>
                 <div class="table-responsive momopay-section-body">
-                    <table class="table table-hover momopay-table mb-0">
+                    <table class="table table-hover momopay-table mb-0" data-momopay-grid="transfers" data-grid-total="<?= (int)($momopayTransferTotal ?? count($momopayTransfers)) ?>">
                         <thead><tr><th>Request</th><th>Amount</th><th>Parties & MTN account</th><th>Status</th><th>Proof / action</th></tr></thead>
                         <tbody>
-                        <?php if (!$momopayTransfers): ?><tr><td class="momopay-empty" colspan="5">No Momopay transfers yet.</td></tr><?php endif; ?>
+                        <?php if (!$momopayTransfers): ?><tr data-momopay-grid-empty><td class="momopay-empty" colspan="5">No Momopay transfers yet.</td></tr><?php endif; ?>
                         <?php foreach ($momopayTransfers as $transfer): ?>
                             <?php
                                 $isFirstParty = (int)$transfer->first_party_id === $userId;
@@ -385,7 +400,7 @@ $momopayCurrentUrl = $momopayIsEmbedded
                                     || ($isRecipient && $pendingRecipient)
                                     || ($momopayIsManager && $isInitiator && $pendingFirst);
                             ?>
-                            <tr>
+                            <tr data-momopay-grid-row data-grid-record-id="<?= (int)$transfer->id ?>" data-grid-status="<?= esc((string)$transfer->status) ?>" data-grid-date="<?= esc(date('Y-m-d', strtotime((string)$transfer->date_created))) ?>">
                                 <td data-label="Request"><strong>#<?= (int)$transfer->id ?></strong><div class="small text-muted"><?= esc(date('j M Y H:i', strtotime((string)$transfer->date_created))) ?></div><div class="small text-muted">By <?= esc($momopayName((object)['first_name' => $transfer->initiator_first_name, 'last_name' => $transfer->initiator_last_name])) ?></div></td>
                                 <td data-label="Amount"><strong>GH₵ <?= number_format((float)$transfer->amount, 2) ?></strong></td>
                                 <td data-label="Parties">
@@ -411,6 +426,10 @@ $momopayCurrentUrl = $momopayIsEmbedded
                         <?php endforeach; ?>
                         </tbody>
                     </table>
+                </div>
+                <div class="momopay-grid-footer d-flex flex-wrap align-items-center justify-content-between gap-2 p-3 border-top" data-momopay-grid-footer="transfers">
+                    <span class="small text-body-secondary" data-momopay-grid-summary aria-live="polite"></span>
+                    <div class="d-flex align-items-center gap-2"><label class="small text-body-secondary" for="momopayTransferPageSize">Rows</label><select class="form-select form-select-sm" id="momopayTransferPageSize" data-momopay-page-size><option>10</option><option selected>25</option><option>50</option><option>100</option></select><button class="btn btn-outline-secondary btn-sm" type="button" data-momopay-prev>Previous</button><span class="small text-nowrap" data-momopay-page></span><button class="btn btn-outline-secondary btn-sm" type="button" data-momopay-next>Next</button></div>
                 </div>
             </section>
 
@@ -631,7 +650,8 @@ $momopayCurrentUrl = $momopayIsEmbedded
                     <?php if ($momopayTodayReconciliation && (string)$momopayTodayReconciliation->status !== 'Rejected'): ?>
                         <div class="alert alert-info mb-0 d-flex flex-wrap justify-content-between gap-2">
                             <span>Today’s reconciliation: <strong><?= esc((string)$momopayTodayReconciliation->status) ?></strong></span>
-                            <span>System GH₵ <?= number_format((float)$momopayTodayReconciliation->system_balance, 2) ?> · Counted GH₵ <?= number_format((float)$momopayTodayReconciliation->counted_balance, 2) ?></span>
+                            <?php $todayVariance = round((float)$momopayTodayReconciliation->counted_balance - (float)$momopayTodayReconciliation->system_balance, 2); ?>
+                            <span>System GH₵ <?= number_format((float)$momopayTodayReconciliation->system_balance, 2) ?> · Counted GH₵ <?= number_format((float)$momopayTodayReconciliation->counted_balance, 2) ?> · Variance <strong class="<?= $todayVariance < 0 ? 'text-danger' : ($todayVariance > 0 ? 'text-success' : '') ?>"><?= $todayVariance > 0 ? '+' : ($todayVariance < 0 ? '−' : '') ?>GH₵ <?= number_format(abs($todayVariance), 2) ?></strong></span>
                         </div>
                     <?php else: ?>
                         <div class="text-muted small">No reconciliation has been submitted for today.</div>
@@ -650,12 +670,13 @@ $momopayCurrentUrl = $momopayIsEmbedded
                             <?php
                                 $isSecondParty = (int)$reconciliation->second_party_id === $userId;
                                 $isHigherReviewer = (int)$reconciliation->assigned_higher_role_id === $userId && $momopayIsManager;
+                                $reconciliationVariance = round((float)$reconciliation->counted_balance - (float)$reconciliation->system_balance, 2);
                                 $canReview = ($isSecondParty && $reconciliation->status === 'Pending Second Party')
                                     || ($isHigherReviewer && $reconciliation->status === 'Pending Higher Role');
                             ?>
                             <tr>
                                 <td data-label="Date"><strong><?= esc(date('j M Y', strtotime((string)$reconciliation->reconciliation_date))) ?></strong><div class="small text-muted">By <?= esc($momopayName((object)['first_name' => $reconciliation->submitter_first_name, 'last_name' => $reconciliation->submitter_last_name])) ?></div></td>
-                                <td data-label="Balances"><div>System GH₵ <?= number_format((float)$reconciliation->system_balance, 2) ?></div><div>Counted GH₵ <?= number_format((float)$reconciliation->counted_balance, 2) ?></div><?php if (abs((float)$reconciliation->counted_balance - (float)$reconciliation->system_balance) > .01): ?><span class="badge text-bg-warning">Variance</span><?php endif; ?></td>
+                                <td data-label="Balances"><div>System GH₵ <?= number_format((float)$reconciliation->system_balance, 2) ?></div><div>Counted GH₵ <?= number_format((float)$reconciliation->counted_balance, 2) ?></div><div class="small">Variance <strong class="<?= $reconciliationVariance < 0 ? 'text-danger' : ($reconciliationVariance > 0 ? 'text-success' : '') ?>"><?= $reconciliationVariance > 0 ? '+' : ($reconciliationVariance < 0 ? '−' : '') ?>GH₵ <?= number_format(abs($reconciliationVariance), 2) ?></strong></div><?php if (abs($reconciliationVariance) > .01): ?><span class="badge text-bg-warning">Variance</span><?php endif; ?></td>
                                 <td data-label="Status"><span class="badge <?= $reconciliation->status === 'Closed' ? 'text-bg-success' : ($reconciliation->status === 'Rejected' ? 'text-bg-danger' : 'text-bg-warning') ?>"><?= esc((string)$reconciliation->status) ?></span><div class="momopay-proof-previews mt-2"><?= $momopayProofPreview($reconciliation->proof_image, 'Reconciliation photo', true) ?></div><div class="small text-muted">Proof by <?= esc($momopayName((object)['first_name' => $reconciliation->proof_uploader_first_name, 'last_name' => $reconciliation->proof_uploader_last_name])) ?><?= !empty($reconciliation->proof_uploaded_at) ? ' · ' . esc(date('j M Y H:i', strtotime((string)$reconciliation->proof_uploaded_at))) : '' ?></div><?php if (trim((string)$reconciliation->notes) !== ''): ?><details class="small mt-1"><summary>Staff notes</summary><div><?= esc((string)$reconciliation->notes) ?></div></details><?php endif; ?><?php if (trim((string)$reconciliation->variance_reason) !== ''): ?><details class="small mt-1"><summary>Reviewer variance explanation</summary><div><?= esc((string)$reconciliation->variance_reason) ?></div></details><?php endif; ?><?php if (trim((string)$reconciliation->reject_reason) !== ''): ?><div class="small text-danger"><?= esc((string)$reconciliation->reject_reason) ?></div><?php endif; ?></td>
                                 <td data-label="Action"><?php if ($canReview): ?><button class="btn btn-sm btn-outline-primary" type="button" data-momopay-open="reconciliation-<?= (int)$reconciliation->id ?>">Review</button><?php else: ?><span class="small text-muted">Second party: <?= esc($momopayName((object)['first_name' => $reconciliation->second_party_first_name, 'last_name' => $reconciliation->second_party_last_name])) ?><br>Closer: <?= esc($momopayName((object)['first_name' => $reconciliation->higher_first_name, 'last_name' => $reconciliation->higher_last_name])) ?></span><?php endif; ?></td>
                             </tr>
@@ -684,13 +705,14 @@ $momopayCurrentUrl = $momopayIsEmbedded
                 <?php
                     $isSecondParty = (int)$reconciliation->second_party_id === $userId;
                     $isHigherReviewer = (int)$reconciliation->assigned_higher_role_id === $userId && $momopayIsManager;
+                    $reconciliationVariance = round((float)$reconciliation->counted_balance - (float)$reconciliation->system_balance, 2);
                 ?>
                 <?php if (($isSecondParty && $reconciliation->status === 'Pending Second Party') || ($isHigherReviewer && $reconciliation->status === 'Pending Higher Role')): ?>
                     <div class="momopay-modal" data-momopay-modal="reconciliation-<?= (int)$reconciliation->id ?>" aria-hidden="true">
                         <div class="momopay-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="momopayReviewTitle<?= (int)$reconciliation->id ?>">
                             <div class="momopay-modal-header"><div><h2 class="h5 mb-1" id="momopayReviewTitle<?= (int)$reconciliation->id ?>">Review reconciliation</h2><div class="small text-muted"><?= esc(date('j M Y', strtotime((string)$reconciliation->reconciliation_date))) ?> · <?= esc((string)$reconciliation->status) ?></div></div><button class="btn-close" type="button" data-momopay-close aria-label="Close"></button></div>
                             <div class="momopay-modal-body">
-                                <p>System: <strong>GH₵ <?= number_format((float)$reconciliation->system_balance, 2) ?></strong> · Counted: <strong>GH₵ <?= number_format((float)$reconciliation->counted_balance, 2) ?></strong></p>
+                                <p>System: <strong>GH₵ <?= number_format((float)$reconciliation->system_balance, 2) ?></strong> · Counted: <strong>GH₵ <?= number_format((float)$reconciliation->counted_balance, 2) ?></strong> · Variance: <strong class="<?= $reconciliationVariance < 0 ? 'text-danger' : ($reconciliationVariance > 0 ? 'text-success' : '') ?>"><?= $reconciliationVariance > 0 ? '+' : ($reconciliationVariance < 0 ? '−' : '') ?>GH₵ <?= number_format(abs($reconciliationVariance), 2) ?></strong></p>
                                 <div class="momopay-proof-previews mb-3"><?= $momopayProofPreview($reconciliation->proof_image, 'Submitted reconciliation photo') ?></div>
                                 <div class="small text-muted mb-3">Proof uploaded by <?= esc($momopayName((object)['first_name' => $reconciliation->proof_uploader_first_name, 'last_name' => $reconciliation->proof_uploader_last_name])) ?><?= !empty($reconciliation->proof_uploaded_at) ? ' · ' . esc(date('j M Y H:i', strtotime((string)$reconciliation->proof_uploaded_at))) : '' ?><?php if (trim((string)$reconciliation->notes) !== ''): ?><div class="mt-1"><strong>Staff notes:</strong> <?= esc((string)$reconciliation->notes) ?></div><?php endif; ?></div>
                                 <?php if ($isSecondParty && $reconciliation->status === 'Pending Second Party'): ?>
@@ -719,6 +741,29 @@ $momopayCurrentUrl = $momopayIsEmbedded
                 <div class="col-6 col-xl-3 col-xxl"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-scale-balanced" aria-hidden="true"></i></span><div class="small text-muted">Closed variance · this month</div><div class="momopay-metric-value">GH₵ <?= number_format((float)($momopaySummary['month_abs_variance'] ?? 0), 2) ?></div><div class="small text-muted"><?= (int)($momopaySummary['month_closed_reconciliations'] ?? 0) ?> reconciliations</div></div></div>
                 <div class="col-6 col-xl-3 col-xxl"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-clipboard-check" aria-hidden="true"></i></span><div class="small text-muted">Today’s reconciliation</div><div class="momopay-metric-value fs-5"><?= esc((string)($momopayTodayReconciliation->status ?? 'Required')) ?></div></div></div>
             </div>
+            <details class="momopay-section mb-3">
+                <summary class="momopay-section-head"><span><i class="fa fa-chart-column text-primary me-1" aria-hidden="true"></i> <strong>Reconciliation variance trend</strong><span class="small text-muted ms-2">Last <?= count($momopayVarianceTrend) ?> months · closed counts only</span></span></summary>
+                <div class="momopay-section-body">
+                    <div class="small text-muted mb-2">Bars show total absolute variance; the signed net below each month compares counted balances with ledger balances.</div>
+                    <?php foreach ($momopayVarianceTrend as $varianceMonth): ?>
+                        <?php
+                            $monthVariance = (float)$varianceMonth->total_abs_variance;
+                            $monthBarWidth = $momopayTrendMax > 0 && $monthVariance > 0
+                                ? max(2, min(100, ($monthVariance / $momopayTrendMax) * 100))
+                                : 0;
+                            $monthNetVariance = (float)$varianceMonth->net_variance;
+                        ?>
+                        <div class="momopay-trend-row">
+                            <span class="small fw-semibold"><?= esc((string)$varianceMonth->month_label) ?></span>
+                            <div>
+                                <div class="momopay-trend-track" role="progressbar" aria-label="<?= esc((string)$varianceMonth->month_label) ?> absolute variance" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<?= esc((string)round($monthBarWidth)) ?>"><span class="momopay-trend-bar" style="width:<?= esc((string)round($monthBarWidth, 1)) ?>%"></span></div>
+                                <div class="small text-muted"><?= (int)$varianceMonth->reconciliation_count ?> closed count<?= (int)$varianceMonth->reconciliation_count === 1 ? '' : 's' ?> · Net <span class="<?= $monthNetVariance < 0 ? 'text-danger' : ($monthNetVariance > 0 ? 'text-success' : '') ?>"><?= $monthNetVariance > 0 ? '+' : ($monthNetVariance < 0 ? '−' : '') ?>GH₵ <?= number_format(abs($monthNetVariance), 2) ?></span></div>
+                            </div>
+                            <strong class="small text-nowrap">GH₵ <?= number_format($monthVariance, 2) ?></strong>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </details>
             <section class="momopay-section mb-3">
                 <div class="momopay-section-head">
                     <div><h2 class="h5 mb-1">Branch e-Vault activity</h2><div class="small text-muted">Approved eZwich transfers and commissions add funds; confirmed payouts reduce the balance.</div></div>
@@ -733,12 +778,20 @@ $momopayCurrentUrl = $momopayIsEmbedded
             </section>
             <section class="momopay-section">
                 <div class="momopay-section-head"><div><h2 class="h5 mb-1"><i class="fa fa-clock-rotate-left text-warning me-1" aria-hidden="true"></i> e-Vault statement</h2><div class="small text-muted">Approved eZwich transfers, commissions, and authorized MTN payouts.</div></div></div>
+                <div class="momopay-grid-controls row g-2 align-items-end p-3 border-bottom" data-momopay-grid-controls="statement">
+                    <div class="col-12 col-lg"><label class="form-label small mb-1" for="momopayStatementSearch">Search statement</label><input class="form-control form-control-sm" id="momopayStatementSearch" type="search" placeholder="Reference, description, staff…" data-momopay-filter="search"></div>
+                    <div class="col-6 col-lg-3"><label class="form-label small mb-1" for="momopayStatementType">Activity</label><select class="form-select form-select-sm" id="momopayStatementType" data-momopay-filter="type"><option value="">All activities</option><option value="ezwich_transfer">eZwich transfer</option><option value="ezwich_withdrawal">eZwich withdrawal</option><option value="commission">Approved commission</option><option value="transfer">MTN payout</option></select></div>
+                    <div class="col-6 col-lg-2"><label class="form-label small mb-1" for="momopayStatementDirection">Direction</label><select class="form-select form-select-sm" id="momopayStatementDirection" data-momopay-filter="direction"><option value="">All directions</option><option value="in">Credits</option><option value="out">Debits</option></select></div>
+                    <div class="col-6 col-lg-2"><label class="form-label small mb-1" for="momopayStatementFrom">From</label><input class="form-control form-control-sm" id="momopayStatementFrom" type="date" data-momopay-filter="date-from"></div>
+                    <div class="col-6 col-lg-2"><label class="form-label small mb-1" for="momopayStatementTo">To</label><input class="form-control form-control-sm" id="momopayStatementTo" type="date" data-momopay-filter="date-to"></div>
+                    <div class="col-12 col-lg-auto"><button class="btn btn-outline-secondary btn-sm w-100" type="button" data-momopay-filter-reset><i class="fa fa-rotate-left me-1" aria-hidden="true"></i>Clear filters</button></div>
+                </div>
                 <div class="table-responsive momopay-section-body">
-                    <table class="table table-hover momopay-table mb-0"><thead><tr><th>Date</th><th>Activity</th><th>Reference</th><th>Recorded by</th><th class="text-end">Amount</th><th>Details</th></tr></thead><tbody>
-                    <?php if (!$momopayMovements): ?><tr><td colspan="6" class="momopay-empty">No e-Vault movements yet.</td></tr><?php endif; ?>
+                    <table class="table table-hover momopay-table mb-0" data-momopay-grid="statement" data-grid-total="<?= (int)($momopayMovementTotal ?? count($momopayMovements)) ?>"><thead><tr><th>Date</th><th>Activity</th><th>Reference</th><th>Recorded by</th><th class="text-end">Amount</th><th>Details</th></tr></thead><tbody>
+                    <?php if (!$momopayMovements): ?><tr data-momopay-grid-empty><td colspan="6" class="momopay-empty">No e-Vault movements yet.</td></tr><?php endif; ?>
                     <?php foreach ($momopayMovements as $movement): ?>
                         <?php $movementLabel = match ((string)$movement->movement_type) { 'ezwich_transfer' => 'eZwich transfer', 'ezwich_withdrawal' => 'eZwich withdrawal', 'commission' => 'Approved commission', 'transfer' => 'MTN payout', default => ucwords(str_replace('_', ' ', (string)$movement->movement_type)) }; ?>
-                        <tr>
+                        <tr data-momopay-grid-row data-grid-record-id="<?= (int)$movement->id ?>" data-grid-type="<?= esc((string)$movement->movement_type) ?>" data-grid-direction="<?= (float)$movement->amount < 0 ? 'out' : 'in' ?>" data-grid-date="<?= esc(date('Y-m-d', strtotime((string)$movement->date_created))) ?>">
                             <td data-label="Date"><?= esc(date('j M Y H:i', strtotime((string)$movement->date_created))) ?></td>
                             <td data-label="Activity"><?= esc($movementLabel) ?></td>
                             <td data-label="Reference">#<?= (int)$movement->source_id ?><div class="small text-muted"><?= esc((string)$movement->memo) ?></div></td>
@@ -748,6 +801,10 @@ $momopayCurrentUrl = $momopayIsEmbedded
                         </tr>
                     <?php endforeach; ?>
                     </tbody></table>
+                </div>
+                <div class="momopay-grid-footer d-flex flex-wrap align-items-center justify-content-between gap-2 p-3 border-top" data-momopay-grid-footer="statement">
+                    <span class="small text-body-secondary" data-momopay-grid-summary aria-live="polite"></span>
+                    <div class="d-flex align-items-center gap-2"><label class="small text-body-secondary" for="momopayStatementPageSize">Rows</label><select class="form-select form-select-sm" id="momopayStatementPageSize" data-momopay-page-size><option>10</option><option selected>25</option><option>50</option><option>100</option></select><button class="btn btn-outline-secondary btn-sm" type="button" data-momopay-prev>Previous</button><span class="small text-nowrap" data-momopay-page></span><button class="btn btn-outline-secondary btn-sm" type="button" data-momopay-next>Next</button></div>
                 </div>
                 <?php foreach ($momopayMovements as $movement): ?>
                     <?php
@@ -852,6 +909,170 @@ $momopayCurrentUrl = $momopayIsEmbedded
         });
     });
 
+    root.querySelectorAll('[data-momopay-grid]').forEach((table) => {
+        const gridName = table.dataset.momopayGrid;
+        const body = table.tBodies[0];
+        const controls = root.querySelector(`[data-momopay-grid-controls="${gridName}"]`);
+        const footer = root.querySelector(`[data-momopay-grid-footer="${gridName}"]`);
+        if (!body || !controls || !footer) return;
+
+        const filters = {};
+        controls.querySelectorAll('[data-momopay-filter]').forEach((filter) => {
+            filters[filter.dataset.momopayFilter] = filter;
+        });
+        const pageSize = footer.querySelector('[data-momopay-page-size]');
+        const summary = footer.querySelector('[data-momopay-grid-summary]');
+        const pageLabel = footer.querySelector('[data-momopay-page]');
+        const previous = footer.querySelector('[data-momopay-prev]');
+        const next = footer.querySelector('[data-momopay-next]');
+        if (!pageSize || !summary || !pageLabel || !previous || !next) return;
+
+        let currentPage = 1;
+        let renderedPage = 1;
+        let renderedPageSize = Number(pageSize.value) || 25;
+        let totalRecords = Number(table.dataset.gridTotal) || 0;
+        let requestSequence = 0;
+        let activeRequest = null;
+        let searchTimer = null;
+        const pageCount = () => Math.max(1, Math.ceil(totalRecords / (Number(pageSize.value) || 25)));
+        const updateFooter = () => {
+            const rowsPerPage = Math.max(1, Number(pageSize.value) || 25);
+            const shownStart = totalRecords ? (currentPage - 1) * rowsPerPage + 1 : 0;
+            const shownEnd = Math.min(currentPage * rowsPerPage, totalRecords);
+            summary.classList.remove('text-danger');
+            summary.textContent = totalRecords
+                ? `Showing ${shownStart}–${shownEnd} of ${totalRecords} records`
+                : 'No records match these filters.';
+            pageLabel.textContent = `Page ${currentPage} of ${pageCount()}`;
+            previous.disabled = currentPage <= 1;
+            next.disabled = currentPage >= pageCount();
+        };
+
+        const loadPage = async () => {
+            const thisRequest = ++requestSequence;
+            activeRequest?.abort();
+            activeRequest = new AbortController();
+            const url = new URL(window.location.href);
+            url.searchParams.set('momopay_ajax', 'grid');
+            url.searchParams.set('grid', gridName);
+            url.searchParams.set('page', String(currentPage));
+            url.searchParams.set('page_size', String(Math.max(1, Number(pageSize.value) || 25)));
+            ['search', 'status', 'type', 'direction', 'date_from', 'date_to'].forEach((key) => {
+                url.searchParams.delete(key);
+            });
+            Object.entries(filters).forEach(([key, filter]) => {
+                const requestKey = key === 'date-from' ? 'date_from' : (key === 'date-to' ? 'date_to' : key);
+                if (filter.value.trim()) url.searchParams.set(requestKey, filter.value.trim());
+                else url.searchParams.delete(requestKey);
+            });
+            table.setAttribute('aria-busy', 'true');
+            summary.classList.remove('text-danger');
+            summary.textContent = 'Loading…';
+            summary.setAttribute('aria-busy', 'true');
+            previous.disabled = true;
+            next.disabled = true;
+            try {
+                const response = await fetch(url.toString(), {
+                    credentials: 'same-origin',
+                    headers: { Accept: 'application/json' },
+                    signal: activeRequest.signal,
+                });
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok || typeof payload.html !== 'string') {
+                    throw new Error(payload.error || 'Unable to load records.');
+                }
+                if (thisRequest !== requestSequence) return;
+                const parsed = new DOMParser().parseFromString(payload.html, 'text/html');
+                const responseTable = parsed.querySelector(`[data-momopay-grid="${gridName}"]`);
+                if (!responseTable?.tBodies[0]) {
+                    throw new Error('The server returned an incomplete list.');
+                }
+                const responseRows = Array.from(responseTable.tBodies[0].querySelectorAll('[data-momopay-grid-row]'));
+                const importedRows = responseRows.map((row) => document.importNode(row, true));
+                if (!importedRows.length) {
+                    const empty = document.createElement('tr');
+                    empty.dataset.momopayGridEmpty = '';
+                    const cell = document.createElement('td');
+                    cell.colSpan = table.tHead.rows[0].cells.length;
+                    cell.className = 'momopay-empty';
+                    cell.textContent = 'No records match these filters.';
+                    empty.appendChild(cell);
+                    importedRows.push(empty);
+                }
+
+                const modalPrefix = gridName === 'transfers' ? 'transfer-' : 'statement-';
+                const responseModals = Array.from(parsed.querySelectorAll('[data-momopay-modal]'))
+                    .filter((modal) => modal.dataset.momopayModal.startsWith(modalPrefix));
+                const importedModals = responseModals.map((modal) => document.importNode(modal, true));
+                closeModal();
+                root.querySelectorAll(`[data-momopay-modal^="${modalPrefix}"]`).forEach((modal) => modal.remove());
+                body.replaceChildren(...importedRows);
+                importedModals.forEach((modal) => root.appendChild(modal));
+                totalRecords = Math.max(0, Number(payload.total) || 0);
+                table.dataset.gridTotal = String(totalRecords);
+                currentPage = Math.max(1, Math.min(Number(payload.page) || 1, pageCount()));
+                renderedPage = currentPage;
+                renderedPageSize = Number(pageSize.value) || 25;
+                updateFooter();
+                if (gridName === 'transfers') initializeTransferSelects();
+            } catch (error) {
+                if (error.name === 'AbortError' || thisRequest !== requestSequence) return;
+                currentPage = renderedPage;
+                pageSize.value = String(renderedPageSize);
+                previous.disabled = renderedPage <= 1;
+                next.disabled = renderedPage >= Math.max(1, Math.ceil(totalRecords / renderedPageSize));
+                summary.classList.add('text-danger');
+                summary.textContent = `${error.message || 'Unable to load records.'} Previous results are still shown.`;
+            } finally {
+                if (thisRequest === requestSequence) {
+                    table.removeAttribute('aria-busy');
+                    summary.removeAttribute('aria-busy');
+                    activeRequest = null;
+                }
+            }
+        };
+
+        const applyFilters = () => {
+            window.clearTimeout(searchTimer);
+            currentPage = 1;
+            loadPage();
+        };
+        Object.values(filters).forEach((filter) => {
+            if (filter.type === 'search') {
+                filter.addEventListener('input', () => {
+                    window.clearTimeout(searchTimer);
+                    searchTimer = window.setTimeout(applyFilters, 250);
+                });
+            } else {
+                filter.addEventListener('change', applyFilters);
+            }
+        });
+        pageSize.addEventListener('change', () => {
+            currentPage = 1;
+            loadPage();
+        });
+        previous.addEventListener('click', () => {
+            if (currentPage > 1) {
+                currentPage--;
+                loadPage();
+            }
+        });
+        next.addEventListener('click', () => {
+            if (currentPage < pageCount()) {
+                currentPage++;
+                loadPage();
+            }
+        });
+        controls.querySelector('[data-momopay-filter-reset]')?.addEventListener('click', () => {
+            Object.values(filters).forEach((filter) => {
+                filter.value = '';
+            });
+            window.clearTimeout(searchTimer);
+            applyFilters();
+        });
+        updateFooter();
+    });
+
     let activeModal = null;
     let previousFocus = null;
     const closeModal = () => {
@@ -874,35 +1095,43 @@ $momopayCurrentUrl = $momopayIsEmbedded
         if (!activeModal) document.body.classList.remove('momopay-modal-open');
         imageViewerReturnFocus?.focus();
     };
-    root.querySelectorAll('[data-momopay-image-open]').forEach((button) => {
-        button.addEventListener('click', () => {
-            const imageUrl = button.dataset.imageSrc || '';
+    imageViewerClose?.addEventListener('click', closeImageViewer);
+    imageViewer?.addEventListener('click', (event) => {
+        if (event.target === imageViewer) closeImageViewer();
+    });
+    root.addEventListener('click', (event) => {
+        if (!(event.target instanceof Element)) return;
+        const imageButton = event.target.closest('[data-momopay-image-open]');
+        if (imageButton) {
+            const imageUrl = imageButton.dataset.imageSrc || '';
             if (!imageViewer || !imageViewerImage || !imageUrl) return;
-            imageViewerReturnFocus = button;
+            imageViewerReturnFocus = imageButton;
             imageViewerImage.src = imageUrl;
-            imageViewerImage.alt = button.dataset.imageAlt || 'Proof image preview';
+            imageViewerImage.alt = imageButton.dataset.imageAlt || 'Proof image preview';
             if (imageViewerCaption) imageViewerCaption.textContent = imageViewerImage.alt;
             imageViewer.classList.add('is-open');
             imageViewer.setAttribute('aria-hidden', 'false');
             document.body.classList.add('momopay-modal-open');
             imageViewerClose?.focus();
-        });
-    });
-    imageViewerClose?.addEventListener('click', closeImageViewer);
-    imageViewer?.addEventListener('click', (event) => {
-        if (event.target === imageViewer) closeImageViewer();
-    });
-    root.querySelectorAll('[data-momopay-open]').forEach((button) => {
-        button.addEventListener('click', () => {
-            const modal = root.querySelector(`[data-momopay-modal="${button.dataset.momopayOpen}"]`);
+            return;
+        }
+        if (event.target.closest('[data-momopay-close]')) {
+            closeModal();
+            return;
+        }
+        const openButton = event.target.closest('[data-momopay-open]');
+        if (openButton) {
+            const modal = root.querySelector(`[data-momopay-modal="${openButton.dataset.momopayOpen}"]`);
             if (!modal) return;
-            previousFocus = button;
+            previousFocus = openButton;
             activeModal = modal;
             modal.classList.add('is-open');
             modal.setAttribute('aria-hidden', 'false');
             document.body.classList.add('momopay-modal-open');
             modal.querySelector('input:not([type="hidden"]),select,textarea,button')?.focus();
-        });
+            return;
+        }
+        if (event.target.matches('[data-momopay-modal]')) closeModal();
     });
     const createBranchSelect = root.querySelector('[data-momopay-create-branch-select]');
     const createBranchName = root.querySelector('[data-momopay-create-branch-name]');
@@ -919,14 +1148,6 @@ $momopayCurrentUrl = $momopayIsEmbedded
                 syncCreateBranchName();
             }
             root.querySelector('[data-momopay-open="create-branch"]')?.click();
-        });
-    });
-    root.querySelectorAll('[data-momopay-close]').forEach((button) => {
-        button.addEventListener('click', closeModal);
-    });
-    root.querySelectorAll('[data-momopay-modal]').forEach((modal) => {
-        modal.addEventListener('click', (event) => {
-            if (event.target === modal) closeModal();
         });
     });
     document.addEventListener('keydown', (event) => {
@@ -970,6 +1191,7 @@ $momopayCurrentUrl = $momopayIsEmbedded
         };
         if (jquery?.fn?.select2) {
             root.querySelectorAll('.momopay-transfer-select').forEach((select) => {
+                if (jquery(select).hasClass('select2-hidden-accessible')) return;
                 const modal = select.closest('.momopay-modal');
                 jquery(select).select2({
                     width: '100%',
@@ -986,7 +1208,8 @@ $momopayCurrentUrl = $momopayIsEmbedded
         root.querySelectorAll('[data-momopay-first-party]').forEach((firstParty) => {
             const form = firstParty.closest('form');
             const secondParty = form?.querySelector('[data-momopay-second-party]');
-            if (!secondParty) return;
+            if (!secondParty || form.dataset.momopayPartyBound === 'true') return;
+            form.dataset.momopayPartyBound = 'true';
             let syncing = false;
             const syncPartyOptions = () => {
                 if (syncing) return;
