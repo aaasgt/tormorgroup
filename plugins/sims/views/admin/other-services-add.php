@@ -8,9 +8,24 @@ $oldNetwork = (string)old_value('network', '');
 <style>
 	.other-service-choice{border-radius:999px;padding:.45rem 1rem;font-weight:600;transition:all .16s ease}
 	.other-service-choice.active{box-shadow:0 6px 16px rgba(13,110,253,.18)}
+	.other-service-choice{min-height:42px}
 	.other-service-calculator-trigger{cursor:pointer}
 	.other-service-denomination-table td,.other-service-denomination-table th{vertical-align:middle}
 	.other-service-denomination-table input{max-width:130px}
+	.other-service-form-shell{max-width:960px}
+	.other-service-form-card{border:1px solid var(--bs-border-color)!important;border-radius:1.15rem}
+	.other-service-form-card-header{background:linear-gradient(135deg,rgba(13,110,253,.08),var(--bs-body-bg))}
+	.other-service-form-icon{display:grid;flex:0 0 2.8rem;width:2.8rem;height:2.8rem;place-items:center;border:1px solid rgba(var(--bs-primary-rgb),.18);border-radius:.9rem;background:rgba(var(--bs-primary-rgb),.1);color:var(--bs-primary);font-size:1.1rem}
+	.other-service-form-kicker{color:var(--bs-primary);font-size:.72rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
+	.other-service-form-card .form-label{letter-spacing:.01em}
+	.other-service-form-card .form-control,.other-service-form-card .form-select,.other-service-form-card .input-group-text{min-height:46px}
+	.other-service-form-card .form-control:focus,.other-service-form-card .form-select:focus{box-shadow:0 0 0 .22rem rgba(var(--bs-primary-rgb),.14)}
+	.other-service-fee-panel,.other-service-cash-panel{height:100%;padding:1rem;border:1px solid var(--bs-border-color);border-radius:.95rem;background:var(--bs-tertiary-bg)}
+	.other-service-fee-panel{border-color:rgba(var(--bs-primary-rgb),.22);background:rgba(var(--bs-primary-rgb),.045)}
+	.other-service-cash-panel{border-color:rgba(25,135,84,.24);background:rgba(25,135,84,.045)}
+	.other-service-calculator-trigger .btn{min-width:46px}
+	.other-service-form-card .card-footer{border-top:1px solid var(--bs-border-color)}
+	.other-service-form-card .card-footer .btn{min-height:46px}
 	#otherServiceCalculatorSummary{background-color:var(--bs-body-bg)}
 	#otherServiceChangeModal .modal-header{background:linear-gradient(135deg,#fff7ed,#ffedd5);border-bottom-color:#fed7aa}
 	#otherServiceChangeModal .currency-header-kicker{color:#c2410c}
@@ -25,6 +40,9 @@ $oldNetwork = (string)old_value('network', '');
 	html[data-bs-theme="dark"] #otherServiceChangeModal .other-service-change-callout,body[data-bs-theme="dark"] #otherServiceChangeModal .other-service-change-callout{border-color:#854d0e;background:#29211b;color:#ffedd5}
 	html[data-bs-theme="dark"] #otherServiceChangeModal .other-service-change-callout__icon,body[data-bs-theme="dark"] #otherServiceChangeModal .other-service-change-callout__icon{background:#3a281c;color:#fdba74}
 	html[data-bs-theme="dark"] #otherServiceChangeModal .other-service-change-callout__label,body[data-bs-theme="dark"] #otherServiceChangeModal .other-service-change-callout__label{color:#fdba74}
+	html[data-bs-theme="dark"] .other-service-form-card-header,body[data-bs-theme="dark"] .other-service-form-card-header{background:linear-gradient(135deg,rgba(59,130,246,.13),var(--bs-body-bg))}
+	html[data-bs-theme="dark"] .other-service-fee-panel,body[data-bs-theme="dark"] .other-service-fee-panel{border-color:rgba(96,165,250,.32);background:rgba(59,130,246,.08)}
+	html[data-bs-theme="dark"] .other-service-cash-panel,body[data-bs-theme="dark"] .other-service-cash-panel{border-color:rgba(74,222,128,.25);background:rgba(34,197,94,.07)}
 	.select2-container{width:100%!important}
 	.select2-container--default .select2-selection--single{height:44px;border:1px solid var(--bs-border-color);border-radius:.7rem;background:var(--bs-body-bg);transition:border-color .15s ease,box-shadow .15s ease}
 	.select2-container--default .select2-selection--single .select2-selection__rendered{line-height:42px;color:var(--bs-body-color);padding-left:.85rem}
@@ -45,15 +63,36 @@ $oldNetwork = (string)old_value('network', '');
 	html[data-bs-theme="dark"] .select2-container--default .select2-results__option--selectable:hover,html[data-bs-theme="dark"] .select2-container--default .select2-results__option--highlighted.select2-results__option--selectable,body[data-bs-theme="dark"] .select2-container--default .select2-results__option--selectable:hover,body[data-bs-theme="dark"] .select2-container--default .select2-results__option--highlighted.select2-results__option--selectable{background:#1d4ed8!important;color:#fff!important}
 	html[data-bs-theme="dark"] .select2-container--default .select2-search--dropdown .select2-search__field,body[data-bs-theme="dark"] .select2-container--default .select2-search--dropdown .select2-search__field{border-color:#475569;background:#0b1220;color:#e5e7eb}
 	html[data-bs-theme="dark"] .other-service-select2-option i,body[data-bs-theme="dark"] .other-service-select2-option i{color:#93c5fd}
+	@media(max-width:767.98px){
+		.other-service-form-page{padding:.75rem!important}
+		.other-service-form-heading{align-items:flex-start!important}
+		.other-service-form-heading .btn{min-height:42px}
+		.other-service-form-card .card-body{padding:1rem!important}
+		.other-service-form-card .card-header{padding:1rem!important}
+		.other-service-form-card .card-footer{position:sticky;bottom:0;z-index:5;display:grid!important;grid-template-columns:1fr;gap:.7rem!important;padding:1rem!important;background:var(--bs-body-bg);background:color-mix(in srgb,var(--bs-body-bg) 92%,transparent);backdrop-filter:blur(12px)}
+		.other-service-form-card .card-footer .btn{width:100%}
+		.other-service-form-card .card-footer>span{text-align:center}
+		.other-service-calculator-trigger{display:grid;grid-template-columns:42px minmax(0,1fr) 42px;gap:.45rem}
+		.other-service-calculator-trigger .btn:first-child{grid-column:1;grid-row:1}
+		.other-service-calculator-trigger .form-control{grid-column:2;grid-row:1;width:100%!important;min-width:0;flex:initial!important}
+		.other-service-calculator-trigger .btn:last-child{grid-column:3;grid-row:1;width:42px;min-width:42px;height:42px;padding:0;justify-self:end}
+		.other-service-calculator-trigger .btn:last-child span{display:none!important}
+		.other-service-calculator-trigger .btn:last-child i{margin:0!important}
+	}
+	@media(max-width:575.98px){
+		.other-service-change-callout{align-items:flex-start!important}
+		#otherServiceChangeModal .other-service-change-callout__amount{font-size:1.25rem}
+	}
 </style>
-<div class="container py-4">
-	<div class="mx-auto" style="max-width:900px;">
-		<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+<div class="container-fluid py-3 py-lg-4 other-service-form-page">
+	<div class="mx-auto other-service-form-shell">
+		<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 other-service-form-heading">
 			<div>
+				<div class="other-service-form-kicker mb-1"><i class="fa-solid fa-sparkles me-1" aria-hidden="true"></i>SIM operations</div>
 				<h1 class="h3 mb-1">New Other Service</h1>
-				<p class="text-muted mb-0">Create a SIM or related service request. New requests are saved as Pending.</p>
+				<p class="text-muted mb-0">Capture the customer request, fee, and cash denominations.</p>
 			</div>
-			<a class="btn btn-outline-secondary" href="<?=htmlspecialchars($serviceBaseUrl, ENT_QUOTES, 'UTF-8')?>">Back to requests</a>
+			<a class="btn btn-outline-secondary rounded-pill px-3" href="<?=htmlspecialchars($serviceBaseUrl, ENT_QUOTES, 'UTF-8')?>"><i class="fa-solid fa-arrow-left me-1" aria-hidden="true"></i>Back to requests</a>
 		</div>
 
 		<?php if($serviceErrors):?>
@@ -63,9 +102,12 @@ $oldNetwork = (string)old_value('network', '');
 			</div>
 		<?php endif?>
 
-		<form method="post" action="<?=htmlspecialchars($serviceBaseUrl . '/add', ENT_QUOTES, 'UTF-8')?>" class="card border-0 shadow-sm" id="otherServiceAddForm">
-			<div class="card-header bg-body px-4 py-3">
-				<h2 class="h5 mb-0">Customer and service details</h2>
+		<form method="post" action="<?=htmlspecialchars($serviceBaseUrl . '/add', ENT_QUOTES, 'UTF-8')?>" class="card shadow-sm other-service-form-card" id="otherServiceAddForm">
+			<div class="card-header other-service-form-card-header px-4 py-3">
+				<div class="d-flex align-items-center gap-3">
+					<span class="other-service-form-icon"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i></span>
+					<div><h2 class="h5 mb-1">Customer and service details</h2><small class="text-muted">Fields adapt to the selected service.</small></div>
+				</div>
 			</div>
 			<div class="card-body p-4">
 				<?=csrf()?>
@@ -127,7 +169,8 @@ $oldNetwork = (string)old_value('network', '');
 						<?php if(!empty($serviceErrors['network'])):?><div class="text-danger small mt-1"><?=htmlspecialchars($serviceErrors['network'], ENT_QUOTES, 'UTF-8')?></div><?php endif?>
 					</div>
 
-					<div class="col-md-6">
+					<div class="col-sm-6">
+						<div class="other-service-fee-panel">
 						<label class="form-label fw-semibold" for="otherServiceFee">Service fee (GHS)</label>
 						<div class="input-group">
 							<span class="input-group-text">GHS</span>
@@ -135,13 +178,15 @@ $oldNetwork = (string)old_value('network', '');
 						</div>
 						<div class="form-text" id="otherServiceFeeHelp">Enter the agreed service fee.</div>
 						<?php if(!empty($serviceErrors['service_fee'])):?><div class="text-danger small mt-1"><?=htmlspecialchars($serviceErrors['service_fee'], ENT_QUOTES, 'UTF-8')?></div><?php endif?>
+						</div>
 					</div>
-					<div class="col-md-6">
+					<div class="col-sm-6">
+						<div class="other-service-cash-panel">
 						<label class="form-label fw-semibold" for="otherServiceCalculatorSummary">Cash received (GHS)</label>
 						<div class="input-group other-service-calculator-trigger">
 							<button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#otherServiceDenominationModal" data-currency-expected-input="#otherServiceFee" aria-label="Open GHS cash denomination calculator"><i class="fa-solid fa-calculator" aria-hidden="true"></i></button>
 							<input class="form-control" type="text" id="otherServiceCalculatorSummary" placeholder="Tap to capture received notes and coins" readonly aria-label="Open GHS cash denomination calculator">
-							<button class="btn btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#otherServiceDenominationModal" data-currency-expected-input="#otherServiceFee"><i class="fa-solid fa-money-bill-wave me-1" aria-hidden="true"></i>Capture received cash</button>
+							<button class="btn btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#otherServiceDenominationModal" data-currency-expected-input="#otherServiceFee" aria-label="Capture received cash denominations"><i class="fa-solid fa-money-bill-wave me-1" aria-hidden="true"></i><span class="d-none d-md-inline">Capture received cash</span><span class="d-md-none">Capture cash</span></button>
 						</div>
 						<input type="hidden" name="cash_received_amount" id="otherServiceCashReceivedAmount" value="<?=htmlspecialchars((string)old_value('cash_received_amount', ''), ENT_QUOTES, 'UTF-8')?>">
 						<input type="hidden" name="collected_denominations" id="otherServiceCollectedDenominations" value="<?=htmlspecialchars((string)old_value('collected_denominations', ''), ENT_QUOTES, 'UTF-8')?>">
@@ -156,13 +201,14 @@ $oldNetwork = (string)old_value('network', '');
 								<button type="button" class="btn btn-sm btn-outline-primary" id="otherServiceOpenChangeCalculator"><i class="fa-solid fa-money-bill-transfer me-1" aria-hidden="true"></i>Capture change</button>
 								<button type="button" class="btn btn-sm btn-outline-secondary d-none" id="otherServiceClearChange"><i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>Clear</button>
 							</div>
+							</div>
 						</div>
 					</div>
 				</div>
 			</div>
-			<div class="card-footer bg-body d-flex justify-content-between align-items-center gap-2 px-4 py-3">
-				<span class="small text-muted"><i class="fa-regular fa-clock me-1" aria-hidden="true"></i>Status after save: Pending</span>
-				<button class="btn btn-primary" type="submit"><i class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i> Save request</button>
+			<div class="card-footer bg-body d-flex justify-content-between align-items-center gap-3 px-4 py-3">
+				<span class="small text-muted"><i class="fa-regular fa-clock me-1" aria-hidden="true"></i>Saved as <span class="badge rounded-pill text-bg-warning">Pending</span></span>
+				<button class="btn btn-primary px-4" type="submit"><i class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i> Save request</button>
 			</div>
 		</form>
 	</div>

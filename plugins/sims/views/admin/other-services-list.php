@@ -34,7 +34,10 @@ $serviceStatuses = [
 	.other-service-table-card .table thead th{white-space:nowrap;background:var(--bs-tertiary-bg);font-size:.77rem;letter-spacing:.045em;text-transform:uppercase;color:var(--bs-secondary-color)}
 	.other-service-table-card tbody tr{transition:background-color .15s ease}
 	.other-service-table-card tbody tr:hover{background:rgba(13,110,253,.035)}
+	.other-service-table-card td[data-label="Service"] .fa-solid{display:inline-grid;width:2rem;height:2rem;place-items:center;border-radius:.7rem;background:rgba(13,110,253,.1)}
 	.other-service-pagination .page-link{border-radius:.6rem;margin:0 .12rem}
+	.other-service-pagination{max-width:100%;overflow-x:auto}
+	.other-service-pagination .pagination{flex-wrap:nowrap}
 	.select2-container{width:100%!important}
 	.select2-container--default .select2-selection--single{height:44px;border:1px solid var(--bs-border-color);border-radius:.7rem;background:var(--bs-body-bg);transition:border-color .15s ease,box-shadow .15s ease}
 	.select2-container--default .select2-selection--single .select2-selection__rendered{line-height:42px;color:var(--bs-body-color);padding-left:.85rem}
@@ -57,16 +60,54 @@ $serviceStatuses = [
 	html[data-bs-theme="dark"] .other-service-select2-option i,body[data-bs-theme="dark"] .other-service-select2-option i{color:#93c5fd}
 	#otherServiceResultsCard[aria-busy="true"]{opacity:.68;pointer-events:none;transition:opacity .15s ease}
 	#otherServiceLoading:not([hidden]){display:inline-flex;align-items:center;gap:.5rem}
+	@media(max-width:767.98px){
+		.other-service-page-heading{align-items:flex-start!important}
+		.other-service-page-actions{width:100%}
+		.other-service-page-actions .btn{flex:1;min-height:44px}
+		#otherServiceFilters .form-control,#otherServiceFilters .form-select{min-height:44px}
+		.other-service-status-choice{min-height:40px;padding-inline:.85rem}
+		.other-service-metric{border-radius:.85rem}
+		.other-service-metric .h3{font-size:clamp(1.05rem,4.2vw,1.45rem);overflow-wrap:anywhere}
+		.other-service-table-card .table-responsive{overflow:visible}
+		.other-service-table-card .table{border-collapse:separate;border-spacing:0}
+		.other-service-table-card .table thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+		.other-service-table-card .table tbody{display:grid;gap:.75rem;padding:.25rem .75rem .75rem}
+		.other-service-table-card .table tbody tr{position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.1rem .65rem;padding:.65rem .75rem;border:1px solid var(--bs-border-color);border-radius:.85rem;background:var(--bs-body-bg);box-shadow:0 .25rem .7rem rgba(15,23,42,.045)}
+		.other-service-table-card .table tbody td{display:block;min-width:0;padding:.16rem .2rem;border:0!important;text-align:left!important;white-space:normal!important;overflow-wrap:anywhere}
+		.other-service-table-card .table tbody td::before{display:block;margin-bottom:.08rem;color:var(--bs-secondary-color);font-size:.6rem;font-weight:800;letter-spacing:.065em;text-transform:uppercase;content:attr(data-label)}
+		.other-service-table-card .table tbody td[data-label="Service"]{grid-column:1/-1;grid-row:1;display:grid;grid-template-columns:1.9rem minmax(0,1fr);align-items:center;gap:.5rem;padding-right:4.25rem!important}
+		.other-service-table-card .table tbody td[data-label="Service"]::before,.other-service-table-card .table tbody td[data-label="Action"]::before{display:none}
+		.other-service-table-card .table tbody td[data-label="Service"] .fa-solid{width:1.9rem;height:1.9rem}
+		.other-service-service-name{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:.94rem;line-height:1.25}
+		.other-service-table-card .table tbody td[data-label="Customer"]{grid-column:1;grid-row:2;font-size:.88rem}
+		.other-service-table-card .table tbody td[data-label="Fee"]{grid-column:2;grid-row:2;text-align:right!important;font-size:.9rem}
+		.other-service-table-card .table tbody td[data-label="Created"]{grid-column:1;grid-row:3;font-size:.76rem}
+		.other-service-table-card .table tbody td[data-label="Status"]{grid-column:2;grid-row:3;justify-self:end}
+		.other-service-table-card .table tbody td[data-label="Type / network"]{grid-column:1;grid-row:4;color:var(--bs-secondary-color);font-size:.72rem}
+		.other-service-table-card .table tbody td[data-label="Created by"]{grid-column:2;grid-row:4;color:var(--bs-secondary-color);font-size:.72rem}
+		.other-service-table-card .table tbody td[data-label="Action"]{position:absolute;top:.55rem;right:.55rem;width:auto;padding:0}
+		.other-service-table-card .table tbody td[data-label="Action"] .btn{min-height:32px;padding:.25rem .55rem;border-radius:999px;font-size:.75rem}
+		.other-service-table-card .card-footer{align-items:flex-start!important}
+		.other-service-pagination{width:100%}
+		.other-service-pagination .pagination{justify-content:flex-start}
+		.other-service-pagination .page-link{min-width:38px;min-height:38px;display:grid;place-items:center}
+	}
+	@media(max-width:420px){
+		.other-service-page-actions{display:grid!important;grid-template-columns:1fr}
+		.other-service-metric{padding:.75rem!important}
+		.other-service-metric-icon{width:2.2rem;height:2.2rem;border-radius:.7rem}
+		.other-service-table-card .table tbody tr{padding:.55rem .65rem;gap:.08rem .4rem}
+	}
 	@media(prefers-reduced-motion:reduce){.other-service-metric,.other-service-table-card tbody tr{transition:none}}
 </style>
 <div class="container-fluid py-3 py-lg-4" id="otherServicesPage" data-service-url="<?=htmlspecialchars($serviceBaseUrl, ENT_QUOTES, 'UTF-8')?>">
-	<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+	<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 other-service-page-heading">
 		<div>
 			<div class="small text-uppercase text-primary fw-bold mb-1"><i class="fa-solid fa-layer-group me-1" aria-hidden="true"></i>SIM operations</div>
 			<h1 class="h3 mb-1">Other services</h1>
 			<p class="text-muted mb-0">Monitor customer requests, collected fees, and service outcomes.</p>
 		</div>
-		<div class="d-flex flex-wrap gap-2">
+		<div class="d-flex flex-wrap gap-2 other-service-page-actions">
 			<a class="btn btn-outline-secondary" href="<?=htmlspecialchars(ROOT . '/' . $admin_route . '/' . $plugin_route, ENT_QUOTES, 'UTF-8')?>"><i class="fa-solid fa-arrow-left me-1" aria-hidden="true"></i> Back to SIMs</a>
 			<?php if(user_can('add_sim')):?>
 				<a class="btn btn-primary" href="<?=htmlspecialchars($serviceBaseUrl . '/add', ENT_QUOTES, 'UTF-8')?>"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i> New service</a>
@@ -139,7 +180,7 @@ $serviceStatuses = [
 		<div class="card other-service-table-card shadow-sm" id="otherServiceResultsCard" aria-busy="false">
 			<div class="card-header bg-body d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
 				<div><h2 class="h5 mb-0">Service requests</h2><small class="text-muted">Recent activity and fee collection</small></div>
-				<span class="badge rounded-pill text-bg-light border"><span id="otherServiceHeaderCount"><?=number_format($serviceTotalRows)?></span> total</span>
+				<span class="badge rounded-pill bg-body border text-body"><span id="otherServiceHeaderCount"><?=number_format($serviceTotalRows)?></span> total</span>
 				<span class="small text-primary" id="otherServiceLoading" role="status" hidden><span class="spinner-border spinner-border-sm" aria-hidden="true"></span>Updating</span>
 			</div>
 			<div class="table-responsive">
@@ -154,14 +195,14 @@ $serviceStatuses = [
 									$typeOrNetwork = trim(implode(' · ', array_filter([(string)($service->sim_type ?? ''), (string)($service->network ?? '')])));
 								?>
 								<tr>
-									<td class="text-nowrap"><span class="fw-semibold"><?=htmlspecialchars(date('M j, Y', strtotime((string)$service->date_created)), ENT_QUOTES, 'UTF-8')?></span><small class="d-block text-muted"><?=htmlspecialchars(date('g:i A', strtotime((string)$service->date_created)), ENT_QUOTES, 'UTF-8')?></small></td>
-									<td class="font-monospace"><?=htmlspecialchars((string)$service->customer_number, ENT_QUOTES, 'UTF-8')?></td>
-									<td class="fw-semibold"><i class="fa-solid <?=htmlspecialchars(sims_other_service_type_icon((string)$service->service_type), ENT_QUOTES, 'UTF-8')?> text-primary me-2" aria-hidden="true"></i><?=htmlspecialchars((string)$service->service_type, ENT_QUOTES, 'UTF-8')?></td>
-									<td><?=htmlspecialchars($typeOrNetwork !== '' ? $typeOrNetwork : '—', ENT_QUOTES, 'UTF-8')?></td>
-									<td class="text-end text-nowrap fw-semibold">GHS <?=number_format((float)$service->service_fee, 2)?></td>
-									<td><span class="badge rounded-pill <?=$statusClass?>"><?=htmlspecialchars(ucwords(str_replace('_', ' ', $status)), ENT_QUOTES, 'UTF-8')?></span></td>
-									<td><?=htmlspecialchars(trim((string)($service->creator_first_name ?? '') . ' ' . (string)($service->creator_last_name ?? '')) ?: 'Unknown', ENT_QUOTES, 'UTF-8')?></td>
-									<td class="text-end"><a class="btn btn-sm btn-outline-primary" href="<?=htmlspecialchars($serviceBaseUrl . '/view/' . (int)$service->id, ENT_QUOTES, 'UTF-8')?>">View <i class="fa-solid fa-arrow-right ms-1" aria-hidden="true"></i></a></td>
+									<td class="text-nowrap" data-label="Created"><span class="fw-semibold"><?=htmlspecialchars(date('M j, Y', strtotime((string)$service->date_created)), ENT_QUOTES, 'UTF-8')?></span><small class="d-block text-muted"><?=htmlspecialchars(date('g:i A', strtotime((string)$service->date_created)), ENT_QUOTES, 'UTF-8')?></small></td>
+									<td class="font-monospace" data-label="Customer"><?=htmlspecialchars((string)$service->customer_number, ENT_QUOTES, 'UTF-8')?></td>
+									<td class="fw-semibold" data-label="Service"><i class="fa-solid <?=htmlspecialchars(sims_other_service_type_icon((string)$service->service_type), ENT_QUOTES, 'UTF-8')?> text-primary me-2" aria-hidden="true"></i><span class="other-service-service-name"><?=htmlspecialchars((string)$service->service_type, ENT_QUOTES, 'UTF-8')?></span></td>
+									<td data-label="Type / network"><?=htmlspecialchars($typeOrNetwork !== '' ? $typeOrNetwork : '—', ENT_QUOTES, 'UTF-8')?></td>
+									<td class="text-end text-nowrap fw-semibold" data-label="Fee">GHS <?=number_format((float)$service->service_fee, 2)?></td>
+									<td data-label="Status"><span class="badge rounded-pill <?=$statusClass?>"><?=htmlspecialchars(ucwords(str_replace('_', ' ', $status)), ENT_QUOTES, 'UTF-8')?></span></td>
+									<td data-label="Created by"><?=htmlspecialchars(trim((string)($service->creator_first_name ?? '') . ' ' . (string)($service->creator_last_name ?? '')) ?: 'Unknown', ENT_QUOTES, 'UTF-8')?></td>
+									<td class="text-end" data-label="Action"><a class="btn btn-sm btn-outline-primary" href="<?=htmlspecialchars($serviceBaseUrl . '/view/' . (int)$service->id, ENT_QUOTES, 'UTF-8')?>">View <i class="fa-solid fa-arrow-right ms-1" aria-hidden="true"></i></a></td>
 								</tr>
 							<?php endforeach?>
 						<?php else:?>
@@ -254,9 +295,10 @@ document.addEventListener('DOMContentLoaded', function(){
 		resultsCard.setAttribute('aria-busy', isLoading ? 'true' : 'false');
 	}
 
-	function makeCell(text, className){
+	function makeCell(text, className, label){
 		const cell = document.createElement('td');
 		if(className) cell.className = className;
+		if(label) cell.dataset.label = label;
 		cell.textContent = text;
 		return cell;
 	}
@@ -299,6 +341,7 @@ document.addEventListener('DOMContentLoaded', function(){
 			const created = String(item.date_created || '');
 			const dateCell = document.createElement('td');
 			dateCell.className = 'text-nowrap';
+			dateCell.dataset.label = 'Created';
 			const dateLabel = document.createElement('span');
 			dateLabel.className = 'fw-semibold';
 			const timeLabel = document.createElement('small');
@@ -311,22 +354,27 @@ document.addEventListener('DOMContentLoaded', function(){
 				: new Intl.DateTimeFormat('en-GH', {month: 'short', day: 'numeric', year: 'numeric'}).format(parsedDate);
 			timeLabel.textContent = timePart ? new Intl.DateTimeFormat('en-GH', {hour: 'numeric', minute: '2-digit'}).format(new Date('2000-01-01T' + timePart + ':00')) : '';
 			dateCell.append(dateLabel, timeLabel);
-			row.append(dateCell, makeCell(String(item.customer_number || ''), 'font-monospace'));
+			row.append(dateCell, makeCell(String(item.customer_number || ''), 'font-monospace', 'Customer'));
 
 			const serviceCell = document.createElement('td');
 			serviceCell.className = 'fw-semibold';
+			serviceCell.dataset.label = 'Service';
 			const serviceIcon = document.createElement('i');
 			serviceIcon.className = 'fa-solid ' + (serviceIcons[item.service_type] || 'fa-mobile-screen-button') + ' text-primary me-2';
 			serviceIcon.setAttribute('aria-hidden', 'true');
-			serviceCell.append(serviceIcon, document.createTextNode(String(item.service_type || '')));
+			const serviceName = document.createElement('span');
+			serviceName.className = 'other-service-service-name';
+			serviceName.textContent = String(item.service_type || '');
+			serviceCell.append(serviceIcon, serviceName);
 			row.appendChild(serviceCell);
 
 			const typeOrNetwork = [item.sim_type, item.network].filter(Boolean).join(' · ');
-			row.appendChild(makeCell(typeOrNetwork || '—'));
-			row.appendChild(makeCell('GHS ' + formatter.format(Number(item.service_fee) || 0), 'text-end text-nowrap fw-semibold'));
+			row.appendChild(makeCell(typeOrNetwork || '—', '', 'Type / network'));
+			row.appendChild(makeCell('GHS ' + formatter.format(Number(item.service_fee) || 0), 'text-end text-nowrap fw-semibold', 'Fee'));
 
 			const status = String(item.status || 'pending');
 			const statusCell = document.createElement('td');
+			statusCell.dataset.label = 'Status';
 			const statusBadge = document.createElement('span');
 			statusBadge.className = 'badge rounded-pill ' + (status === 'complete' ? 'text-bg-success' : (status === 'not_complete' ? 'text-bg-danger' : 'text-bg-warning'));
 			statusBadge.textContent = status.replaceAll('_', ' ').replace(/\b\w/g, character => character.toUpperCase());
@@ -334,9 +382,10 @@ document.addEventListener('DOMContentLoaded', function(){
 			row.appendChild(statusCell);
 
 			const creator = [item.creator_first_name, item.creator_last_name].filter(Boolean).join(' ').trim() || 'Unknown';
-			row.appendChild(makeCell(creator));
+			row.appendChild(makeCell(creator, '', 'Created by'));
 			const actionCell = document.createElement('td');
 			actionCell.className = 'text-end';
+			actionCell.dataset.label = 'Action';
 			const actionLink = document.createElement('a');
 			actionLink.className = 'btn btn-sm btn-outline-primary';
 			actionLink.href = page.dataset.serviceUrl + '/view/' + encodeURIComponent(String(item.id));
