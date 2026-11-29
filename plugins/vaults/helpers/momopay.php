@@ -87,6 +87,45 @@ function ensureSchema(): void
             UNIQUE KEY uq_momopay_reconciliation_day (branch_id, reconciliation_date),
             KEY idx_momopay_reconciliation_status (branch_id, status, reconciliation_date)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "CREATE TABLE IF NOT EXISTS momopay_audit_events (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            branch_id INT UNSIGNED NOT NULL,
+            entity_type VARCHAR(40) NOT NULL,
+            entity_id BIGINT UNSIGNED NOT NULL,
+            event_type VARCHAR(60) NOT NULL,
+            actor_id BIGINT UNSIGNED NOT NULL,
+            details_json LONGTEXT NOT NULL,
+            date_created DATETIME NOT NULL,
+            PRIMARY KEY (id),
+            KEY idx_momopay_audit_branch_date (branch_id, date_created),
+            KEY idx_momopay_audit_entity (entity_type, entity_id, date_created)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "CREATE TABLE IF NOT EXISTS momopay_notification_attempts (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            branch_id INT UNSIGNED NOT NULL,
+            record_type VARCHAR(50) NOT NULL,
+            record_id BIGINT UNSIGNED NOT NULL,
+            recipient_id BIGINT UNSIGNED NOT NULL,
+            recipient_label VARCHAR(100) NOT NULL,
+            notification_label VARCHAR(60) NOT NULL,
+            next_action TEXT NOT NULL,
+            details_json LONGTEXT NOT NULL,
+            section VARCHAR(32) NOT NULL,
+            result_status VARCHAR(16) NOT NULL,
+            sent_count INT UNSIGNED NOT NULL DEFAULT 0,
+            ready_count INT UNSIGNED NOT NULL DEFAULT 0,
+            failed_count INT UNSIGNED NOT NULL DEFAULT 0,
+            skipped_count INT UNSIGNED NOT NULL DEFAULT 0,
+            links_json LONGTEXT NULL,
+            reasons_json LONGTEXT NULL,
+            retry_of BIGINT UNSIGNED NULL,
+            created_by BIGINT UNSIGNED NOT NULL,
+            date_created DATETIME NOT NULL,
+            PRIMARY KEY (id),
+            KEY idx_momopay_notification_branch_date (branch_id, date_created),
+            KEY idx_momopay_notification_record (record_type, record_id, date_created),
+            KEY idx_momopay_notification_retry (retry_of)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     ];
 
     foreach ($statements as $statement) {
@@ -95,7 +134,67 @@ function ensureSchema(): void
             throw new \RuntimeException('Unable to prepare Momopay e-Vault storage: ' . $db->error);
         }
     }
+    ensureColumn($db, 'momopay_reconciliations', 'variance_reason', 'TEXT NULL');
+    ensureColumn($db, 'momopay_reconciliations', 'proof_uploaded_by', 'BIGINT UNSIGNED NULL');
+    ensureColumn($db, 'momopay_reconciliations', 'proof_uploaded_at', 'DATETIME NULL');
     $ready = true;
+}
+
+function ensureColumn(Database $db, string $table, string $column, string $definition): void
+{
+    $rows = $db->query(
+        'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table_name AND COLUMN_NAME = :column_name
+         LIMIT 1',
+        ['table_name' => $table, 'column_name' => $column]
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to inspect Momopay schema: ' . $db->error);
+    }
+    if ($rows) {
+        return;
+    }
+
+    $db->query("ALTER TABLE {$table} ADD COLUMN {$column} {$definition}");
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to update Momopay schema: ' . $db->error);
+    }
+}
+
+function appendAuditEvent(
+    Database $db,
+    int $branchId,
+    string $entityType,
+    int $entityId,
+    string $eventType,
+    int $actorId,
+    array $details = []
+): void {
+    if ($branchId <= 0 || $entityId <= 0 || $actorId <= 0 || trim($entityType) === '' || trim($eventType) === '') {
+        throw new \InvalidArgumentException('A valid branch, record, event, and actor are required for Momopay audit history.');
+    }
+    $detailsJson = json_encode($details, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if (!is_string($detailsJson)) {
+        throw new \RuntimeException('Unable to encode Momopay audit details.');
+    }
+    $db->query(
+        'INSERT INTO momopay_audit_events
+            (branch_id, entity_type, entity_id, event_type, actor_id, details_json, date_created)
+         VALUES
+            (:branch_id, :entity_type, :entity_id, :event_type, :actor_id, :details_json, :date_created)',
+        [
+            'branch_id' => $branchId,
+            'entity_type' => $entityType,
+            'entity_id' => $entityId,
+            'event_type' => $eventType,
+            'actor_id' => $actorId,
+            'details_json' => $detailsJson,
+            'date_created' => date('Y-m-d H:i:s'),
+        ]
+    );
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to record Momopay audit history: ' . $db->error);
+    }
 }
 
 function branchIdForUser(int $userId): int
@@ -163,7 +262,8 @@ function notifyActionRequired(
     string $nextAction,
     array $details = [],
     string $section = 'transfers',
-    int $branchId = 0
+    int $branchId = 0,
+    int $retryOf = 0
 ): void {
     if ($recipientId <= 0 || $recordId <= 0 || trim($nextAction) === '') {
         return;
@@ -178,6 +278,7 @@ function notifyActionRequired(
         'links' => [],
         'reasons' => [],
     ];
+    $details['Next action'] = $nextAction;
 
     try {
         $helperPath = realpath(__DIR__ . '/../../backoffice/helpers/whatsapp-notifications.php');
@@ -190,7 +291,6 @@ function notifyActionRequired(
             throw new \RuntimeException('The WhatsApp notification service is unavailable.');
         }
 
-        $details['Next action'] = $nextAction;
         $recipientBranchId = branchIdForUser($recipientId);
         $canOpenOperations = \Vaults\userHasHigherRole($recipientId);
         $viewUrl = $branchId > 0 && $recipientBranchId !== $branchId && $canOpenOperations
@@ -210,6 +310,36 @@ function notifyActionRequired(
             'auto_send' => true,
         ]);
         \backoffice_whatsapp_flash_result($result);
+        if ($branchId > 0) {
+            try {
+                $attemptId = recordNotificationAttempt(
+                    $branchId,
+                    $recordType,
+                    $recordId,
+                    $recipientId,
+                    $nextAction,
+                    $details,
+                    $section,
+                    $result,
+                    $retryOf
+                );
+                if ($attemptId > 0) {
+                    $status = notificationResultStatus($result);
+                    $auditDb = new Database;
+                    appendAuditEvent(
+                        $auditDb,
+                        $branchId,
+                        'notification',
+                        $attemptId,
+                        'notification_' . $status,
+                        (int)(\get_session()->id ?? 0),
+                        ['record_type' => $recordType, 'record_id' => $recordId, 'recipient_id' => $recipientId]
+                    );
+                }
+            } catch (\Throwable $e) {
+                error_log('[momopay-whatsapp] Unable to persist notification attempt: ' . $e->getMessage());
+            }
+        }
         if ((int)($result['sent'] ?? 0) < 1) {
             error_log(
                 '[momopay-whatsapp] Action notification was not delivered for '
@@ -223,10 +353,226 @@ function notifyActionRequired(
         error_log('[momopay-whatsapp] Unable to notify action recipient for ' . $recordType . ' #' . $recordId . ': ' . $e->getMessage());
         $summary['failed'] = 1;
         $summary['reasons'][] = 'WhatsApp notification could not be prepared.';
+        if ($branchId > 0) {
+            try {
+                $attemptId = recordNotificationAttempt(
+                    $branchId,
+                    $recordType,
+                    $recordId,
+                    $recipientId,
+                    $nextAction,
+                    $details,
+                    $section,
+                    $summary,
+                    $retryOf
+                );
+                if ($attemptId > 0) {
+                    appendAuditEvent(
+                        new Database,
+                        $branchId,
+                        'notification',
+                        $attemptId,
+                        'notification_failed',
+                        (int)(\get_session()->id ?? 0),
+                        ['record_type' => $recordType, 'record_id' => $recordId, 'recipient_id' => $recipientId]
+                    );
+                }
+            } catch (\Throwable $loggingError) {
+                error_log('[momopay-whatsapp] Unable to persist failed notification attempt: ' . $loggingError->getMessage());
+            }
+        }
         if (function_exists('backoffice_whatsapp_flash_result')) {
             \backoffice_whatsapp_flash_result($summary);
         }
     }
+}
+
+function notificationResultStatus(array $result): string
+{
+    $sent = (int)($result['sent'] ?? 0);
+    $ready = (int)($result['ready'] ?? 0);
+    $failed = (int)($result['failed'] ?? 0);
+    $skipped = (int)($result['skipped'] ?? 0);
+    if ($sent > 0 && $ready === 0 && $failed === 0 && $skipped === 0) {
+        return 'sent';
+    }
+    if ($ready > 0) {
+        return 'ready';
+    }
+    if ($failed > 0 && ($sent > 0 || $skipped > 0)) {
+        return 'partial';
+    }
+    if ($failed > 0) {
+        return 'failed';
+    }
+    return 'skipped';
+}
+
+function recordNotificationAttempt(
+    int $branchId,
+    string $recordType,
+    int $recordId,
+    int $recipientId,
+    string $nextAction,
+    array $details,
+    string $section,
+    array $result,
+    int $retryOf = 0
+): int {
+    $actorId = (int)(\get_session()->id ?? 0);
+    if ($branchId <= 0 || $recordId <= 0 || $recipientId <= 0 || $actorId <= 0) {
+        throw new \InvalidArgumentException('A valid branch, record, recipient, and actor are required to log a WhatsApp attempt.');
+    }
+    $detailsJson = json_encode($details, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $linksJson = json_encode($result['links'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $reasonsJson = json_encode($result['reasons'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if (!is_string($detailsJson) || !is_string($linksJson) || !is_string($reasonsJson)) {
+        throw new \RuntimeException('Unable to encode WhatsApp attempt details.');
+    }
+
+    $db = new Database;
+    $db->query(
+        'INSERT INTO momopay_notification_attempts
+            (branch_id, record_type, record_id, recipient_id, recipient_label, notification_label,
+             next_action, details_json, section, result_status, sent_count, ready_count, failed_count,
+             skipped_count, links_json, reasons_json, retry_of, created_by, date_created)
+         VALUES
+            (:branch_id, :record_type, :record_id, :recipient_id, :recipient_label, :notification_label,
+             :next_action, :details_json, :section, :result_status, :sent_count, :ready_count, :failed_count,
+             :skipped_count, :links_json, :reasons_json, :retry_of, :created_by, :date_created)',
+        [
+            'branch_id' => $branchId,
+            'record_type' => $recordType,
+            'record_id' => $recordId,
+            'recipient_id' => $recipientId,
+            'recipient_label' => (string)($result['recipient_label'] ?? 'assigned staff member'),
+            'notification_label' => 'ACTION REQUIRED',
+            'next_action' => $nextAction,
+            'details_json' => $detailsJson,
+            'section' => $section,
+            'result_status' => notificationResultStatus($result),
+            'sent_count' => (int)($result['sent'] ?? 0),
+            'ready_count' => (int)($result['ready'] ?? 0),
+            'failed_count' => (int)($result['failed'] ?? 0),
+            'skipped_count' => (int)($result['skipped'] ?? 0),
+            'links_json' => $linksJson,
+            'reasons_json' => $reasonsJson,
+            'retry_of' => $retryOf > 0 ? $retryOf : null,
+            'created_by' => $actorId,
+            'date_created' => date('Y-m-d H:i:s'),
+        ]
+    );
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to save the WhatsApp attempt: ' . $db->error);
+    }
+    return (int)$db->insert_id;
+}
+
+function notificationRows(int $branchId, int $limit = 30): array
+{
+    ensureSchema();
+    $limit = max(1, min(100, $limit));
+    $db = new Database;
+    $rows = $db->query(
+        "SELECT n.*, u.first_name AS recipient_first_name, u.last_name AS recipient_last_name,
+                CASE
+                    WHEN n.result_status <> 'sent' AND n.record_type = 'transfer'
+                     AND ((t.status = 'Pending First Party' AND n.recipient_id = t.first_party_id)
+                       OR (t.status = 'Pending Second Party' AND n.recipient_id = t.recipient_user_id))
+                    THEN 1
+                    WHEN n.result_status <> 'sent' AND n.record_type = 'end-of-day reconciliation'
+                     AND ((r.status = 'Pending Second Party' AND n.recipient_id = r.second_party_id)
+                       OR (r.status = 'Pending Higher Role' AND n.recipient_id = r.assigned_higher_role_id))
+                    THEN 1
+                    ELSE 0
+                END AS retry_available
+         FROM momopay_notification_attempts n
+         LEFT JOIN users u ON u.id = n.recipient_id
+         LEFT JOIN momopay_transfers t
+           ON n.record_type = 'transfer' AND t.id = n.record_id AND t.branch_id = n.branch_id
+         LEFT JOIN momopay_reconciliations r
+           ON n.record_type = 'end-of-day reconciliation' AND r.id = n.record_id AND r.branch_id = n.branch_id
+         WHERE n.branch_id = :branch_id
+         ORDER BY n.date_created DESC, n.id DESC
+         LIMIT {$limit}",
+        ['branch_id' => $branchId]
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to load Momopay WhatsApp history: ' . $db->error);
+    }
+    return $rows;
+}
+
+function notificationAttempt(int $branchId, int $attemptId)
+{
+    if ($branchId <= 0 || $attemptId <= 0) {
+        return null;
+    }
+    ensureSchema();
+    $db = new Database;
+    $rows = $db->query(
+        'SELECT * FROM momopay_notification_attempts
+         WHERE branch_id = :branch_id AND id = :id LIMIT 1',
+        ['branch_id' => $branchId, 'id' => $attemptId]
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to load the WhatsApp retry request: ' . $db->error);
+    }
+    return $rows[0] ?? null;
+}
+
+function auditRows(int $branchId, int $limit = 50): array
+{
+    ensureSchema();
+    $limit = max(1, min(100, $limit));
+    $db = new Database;
+    $rows = $db->query(
+        "SELECT a.*, u.first_name, u.last_name
+         FROM momopay_audit_events a
+         LEFT JOIN users u ON u.id = a.actor_id
+         WHERE a.branch_id = :branch_id
+         ORDER BY a.date_created DESC, a.id DESC
+         LIMIT {$limit}",
+        ['branch_id' => $branchId]
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to load Momopay audit history: ' . $db->error);
+    }
+    return $rows;
+}
+
+function notificationRetryIsCurrent(int $branchId, int $attemptId, int $recipientId): bool
+{
+    if ($branchId <= 0 || $attemptId <= 0 || $recipientId <= 0) {
+        return false;
+    }
+    $db = new Database;
+    $rows = $db->query(
+        "SELECT CASE
+            WHEN n.result_status <> 'sent' AND n.record_type = 'transfer'
+             AND ((t.status = 'Pending First Party' AND n.recipient_id = t.first_party_id)
+               OR (t.status = 'Pending Second Party' AND n.recipient_id = t.recipient_user_id))
+            THEN 1
+            WHEN n.result_status <> 'sent' AND n.record_type = 'end-of-day reconciliation'
+             AND ((r.status = 'Pending Second Party' AND n.recipient_id = r.second_party_id)
+               OR (r.status = 'Pending Higher Role' AND n.recipient_id = r.assigned_higher_role_id))
+            THEN 1
+            ELSE 0
+         END AS retry_available
+         FROM momopay_notification_attempts n
+         LEFT JOIN momopay_transfers t
+           ON n.record_type = 'transfer' AND t.id = n.record_id AND t.branch_id = n.branch_id
+         LEFT JOIN momopay_reconciliations r
+           ON n.record_type = 'end-of-day reconciliation' AND r.id = n.record_id AND r.branch_id = n.branch_id
+         WHERE n.id = :attempt_id AND n.branch_id = :branch_id AND n.recipient_id = :recipient_id
+           AND n.result_status <> 'sent'
+         LIMIT 1",
+        ['attempt_id' => $attemptId, 'branch_id' => $branchId, 'recipient_id' => $recipientId]
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to validate the WhatsApp retry: ' . $db->error);
+    }
+    return (int)($rows[0]->retry_available ?? 0) === 1;
 }
 
 function canAccessBranch(int $userId, int $branchId): bool
@@ -365,13 +711,55 @@ function branchSummary(int $branchId): ?array
     if ($db->has_error) {
         throw new \RuntimeException('Unable to load Momopay e-Vault metrics: ' . $db->error);
     }
+    $workflowRows = $db->query(
+        "SELECT
+            (SELECT COALESCE(SUM(amount), 0) FROM momopay_transfers
+             WHERE vault_id = :reserved_vault_id AND status IN ('Pending First Party', 'Pending Second Party')) AS reserved_balance,
+            (SELECT COUNT(*) FROM momopay_transfers
+             WHERE branch_id = :first_branch_id AND status = 'Pending First Party') AS pending_first_party,
+            (SELECT COUNT(*) FROM momopay_transfers
+             WHERE branch_id = :second_branch_id AND status = 'Pending Second Party') AS pending_second_party,
+            (SELECT AVG(TIMESTAMPDIFF(MINUTE, date_created, reviewed_at)) FROM momopay_transfers
+             WHERE branch_id = :completed_branch_id AND status = 'Approved'
+               AND reviewed_at >= :completed_since AND reviewed_at IS NOT NULL) AS avg_completion_minutes",
+        [
+            'reserved_vault_id' => (int)$vault->id,
+            'first_branch_id' => $branchId,
+            'second_branch_id' => $branchId,
+            'completed_branch_id' => $branchId,
+            'completed_since' => date('Y-m-d H:i:s', strtotime('-30 days')),
+        ]
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to load Momopay workflow metrics: ' . $db->error);
+    }
+    $varianceRows = $db->query(
+        "SELECT COUNT(*) AS reconciliation_count,
+                COALESCE(SUM(ABS(counted_balance - system_balance)), 0) AS total_abs_variance
+         FROM momopay_reconciliations
+         WHERE branch_id = :branch_id AND status = 'Closed'
+           AND reconciliation_date >= :month_start",
+        ['branch_id' => $branchId, 'month_start' => date('Y-m-01')]
+    ) ?: [];
+    if ($db->has_error) {
+        throw new \RuntimeException('Unable to load Momopay reconciliation metrics: ' . $db->error);
+    }
+    $balance = balance((int)$vault->id);
+    $reserved = (float)($workflowRows[0]->reserved_balance ?? 0);
     return [
         'vault' => $vault,
-        'balance' => balance((int)$vault->id),
+        'balance' => $balance,
+        'reserved_balance' => $reserved,
+        'available_balance' => max(0, round($balance - $reserved, 2)),
         'total_credits' => (float)($rows[0]->total_credits ?? 0),
         'total_debits' => (float)($rows[0]->total_debits ?? 0),
         'month_credits' => (float)($rows[0]->month_credits ?? 0),
         'month_debits' => (float)($rows[0]->month_debits ?? 0),
+        'pending_first_party' => (int)($workflowRows[0]->pending_first_party ?? 0),
+        'pending_second_party' => (int)($workflowRows[0]->pending_second_party ?? 0),
+        'avg_completion_minutes' => (float)($workflowRows[0]->avg_completion_minutes ?? 0),
+        'month_closed_reconciliations' => (int)($varianceRows[0]->reconciliation_count ?? 0),
+        'month_abs_variance' => (float)($varianceRows[0]->total_abs_variance ?? 0),
     ];
 }
 
@@ -591,15 +979,25 @@ function transferRows(int $branchId): array
     $db = new Database;
     $rows = $db->query(
         "SELECT t.*,
+                CASE
+                    WHEN t.status = 'Pending First Party'
+                        THEN TIMESTAMPDIFF(HOUR, t.date_created, NOW())
+                    WHEN t.status = 'Pending Second Party'
+                        THEN TIMESTAMPDIFF(HOUR, COALESCE(t.first_party_submitted_at, t.date_created), NOW())
+                    ELSE NULL
+                END AS waiting_hours,
                 i.first_name AS initiator_first_name, i.last_name AS initiator_last_name,
                 f.first_name AS first_party_first_name, f.last_name AS first_party_last_name,
-                r.first_name AS recipient_first_name, r.last_name AS recipient_last_name
+                r.first_name AS recipient_first_name, r.last_name AS recipient_last_name,
+                reviewer.first_name AS reviewer_first_name, reviewer.last_name AS reviewer_last_name
          FROM momopay_transfers t
          LEFT JOIN users i ON i.id = t.initiated_by
          LEFT JOIN users f ON f.id = t.first_party_id
          LEFT JOIN users r ON r.id = t.recipient_user_id
+         LEFT JOIN users reviewer ON reviewer.id = t.reviewed_by
          WHERE t.branch_id = :branch_id
-         ORDER BY t.date_created DESC, t.id DESC
+         ORDER BY CASE WHEN t.status IN ('Pending First Party', 'Pending Second Party') THEN 0 ELSE 1 END,
+                  waiting_hours DESC, t.date_created DESC, t.id DESC
          LIMIT 50",
         ['branch_id' => $branchId]
     ) ?: [];
@@ -617,11 +1015,14 @@ function reconciliationRows(int $branchId): array
         "SELECT r.*,
                 s.first_name AS submitter_first_name, s.last_name AS submitter_last_name,
                 p.first_name AS second_party_first_name, p.last_name AS second_party_last_name,
-                h.first_name AS higher_first_name, h.last_name AS higher_last_name
+                h.first_name AS higher_first_name, h.last_name AS higher_last_name,
+                proof_user.first_name AS proof_uploader_first_name,
+                proof_user.last_name AS proof_uploader_last_name
          FROM momopay_reconciliations r
          LEFT JOIN users s ON s.id = r.submitted_by
          LEFT JOIN users p ON p.id = r.second_party_id
          LEFT JOIN users h ON h.id = r.assigned_higher_role_id
+         LEFT JOIN users proof_user ON proof_user.id = COALESCE(r.proof_uploaded_by, r.submitted_by)
          WHERE r.branch_id = :branch_id
          ORDER BY r.reconciliation_date DESC, r.id DESC
          LIMIT 30",

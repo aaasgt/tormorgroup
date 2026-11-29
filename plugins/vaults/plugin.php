@@ -49,7 +49,7 @@ add_action('controller', static function (): void {
     $postdata = $request->posted() ? $request->post() : [];
     $momopayActions = [
         'setup_vault', 'create_branch_vault', 'initiate_transfer', 'edit_transfer', 'cancel_transfer', 'first_party_submit',
-        'recipient_review', 'submit_reconciliation', 'review_reconciliation', 'close_reconciliation',
+        'recipient_review', 'retry_notification', 'submit_reconciliation', 'review_reconciliation', 'close_reconciliation',
     ];
     if ($request->posted()
         && (string)($postdata['momopay_evault'] ?? '') === '1'
@@ -567,6 +567,8 @@ function vaults_render_momopay_page(bool $isEmbeddedView = false, bool $isOperat
         $momopayTransfers = [];
         $momopayReconciliations = [];
         $momopayMovements = [];
+        $momopayNotifications = [];
+        $momopayAuditEvents = [];
         if ($momopayManagementHome) {
             $momopayBranchName = 'Branch e-Vault directory';
         } elseif ($momopayVault) {
@@ -592,6 +594,8 @@ function vaults_render_momopay_page(bool $isEmbeddedView = false, bool $isOperat
             $momopayTransfers = \Vaults\Momopay\transferRows($momopayBranchId);
             $momopayReconciliations = \Vaults\Momopay\reconciliationRows($momopayBranchId);
             $momopayMovements = \Vaults\Momopay\movementRows((int)$momopayVault->id);
+            $momopayNotifications = \Vaults\Momopay\notificationRows($momopayBranchId);
+            $momopayAuditEvents = \Vaults\Momopay\auditRows($momopayBranchId);
         } else {
             $branchDb = new \Core\Database;
             $branchRows = $branchDb->query('SELECT name FROM branches WHERE id = :id LIMIT 1', ['id' => $momopayBranchId]) ?: [];

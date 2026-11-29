@@ -12,6 +12,8 @@ $momopayBranchId = (int)($momopayBranchId ?? 0);
 $momopayVault = $momopaySummary['vault'] ?? null;
 $momopayBranchName = (string)($momopayBranchName ?? $momopayVault->branch_name ?? 'Your branch');
 $momopayBalance = (float)($momopaySummary['balance'] ?? 0);
+$momopayAvailableBalance = (float)($momopaySummary['available_balance'] ?? $momopayBalance);
+$momopayReservedBalance = (float)($momopaySummary['reserved_balance'] ?? 0);
 $momopayStaff = $momopayStaff ?? [];
 $momopayTransferStaff = $momopayTransferStaff ?? [];
 $momopayMtnAccounts = $momopayMtnAccounts ?? [];
@@ -19,6 +21,8 @@ $momopayHigherRoles = $momopayHigherRoles ?? [];
 $momopayTransfers = $momopayTransfers ?? [];
 $momopayReconciliations = $momopayReconciliations ?? [];
 $momopayMovements = $momopayMovements ?? [];
+$momopayNotifications = $momopayNotifications ?? [];
+$momopayAuditEvents = $momopayAuditEvents ?? [];
 $momopayIsEmbedded = !empty($momopayIsEmbedded);
 $momopaySection = $momopayIsEmbedded
     ? (string)($_GET['momopay_section'] ?? 'statement')
@@ -43,8 +47,26 @@ $momopayPendingTransfers = count(array_filter(
         return in_array((string)$transfer->status, ['Pending First Party', 'Pending Second Party'], true);
     }
 ));
+$momopayAvgCompletionMinutes = (int)round((float)($momopaySummary['avg_completion_minutes'] ?? 0));
+$momopayAvgCompletionLabel = $momopayAvgCompletionMinutes > 0
+    ? ($momopayAvgCompletionMinutes >= 1440
+        ? number_format($momopayAvgCompletionMinutes / 1440, 1) . ' days'
+        : ($momopayAvgCompletionMinutes >= 60
+            ? intdiv($momopayAvgCompletionMinutes, 60) . 'h ' . ($momopayAvgCompletionMinutes % 60) . 'm'
+            : $momopayAvgCompletionMinutes . ' min'))
+    : 'No recent completions';
 $momopayName = static function ($user): string {
     return trim((string)($user->first_name ?? '') . ' ' . (string)($user->last_name ?? '')) ?: 'Staff member';
+};
+$momopayAgeLabel = static function (int $hours): string {
+    $hours = max(0, $hours);
+    if ($hours < 24) {
+        return $hours . ' ' . ($hours === 1 ? 'hour' : 'hours');
+    }
+    $days = intdiv($hours, 24);
+    $remainingHours = $hours % 24;
+    return $days . ' ' . ($days === 1 ? 'day' : 'days')
+        . ($remainingHours > 0 ? ' ' . $remainingHours . ' ' . ($remainingHours === 1 ? 'hour' : 'hours') : '');
 };
 $momopayProofUrl = static function ($path): string {
     $path = trim((string)$path);
@@ -112,6 +134,7 @@ $momopayCurrentUrl = $momopayIsEmbedded
     .momopay-proof-preview--compact { width:5.5rem; padding:.2rem; }
     .momopay-proof-preview--compact img { height:3.25rem; border-radius:.4rem; }
     .momopay-proof-preview--compact span { font-size:.65rem; }
+    .momopay-audit-json { max-height:16rem; overflow:auto; margin:.4rem 0 0; padding:.65rem; border-radius:.5rem; color:var(--bs-body-color); background:var(--bs-tertiary-bg); font-size:.75rem; white-space:pre-wrap; overflow-wrap:anywhere; }
     .momopay-image-viewer { position:fixed; z-index:1110; inset:0; display:none; align-items:center; justify-content:center; padding:1rem; background:rgba(2,6,23,.9); }
     .momopay-image-viewer.is-open { display:flex; }
     .momopay-image-viewer-content { display:flex; flex-direction:column; align-items:center; width:min(100%,70rem); max-height:100%; gap:.75rem; }
@@ -301,8 +324,8 @@ $momopayCurrentUrl = $momopayIsEmbedded
                 <div class="row align-items-center g-3">
                     <div class="col-12 col-lg">
                         <div class="small text-white-50 mb-1"><i class="fa fa-mobile-screen-button me-1" aria-hidden="true"></i> AVAILABLE E-VAULT BALANCE</div>
-                        <div class="display-5 fw-bold">GH₵ <?= number_format($momopayBalance, 2) ?></div>
-                        <div class="small text-white-50 mt-2">Shared branch balance · Funds post after approval</div>
+                        <div class="display-5 fw-bold">GH₵ <?= number_format($momopayAvailableBalance, 2) ?></div>
+                        <div class="small text-white-50 mt-2">Available to transfer · GH₵ <?= number_format($momopayBalance, 2) ?> ledger balance · GH₵ <?= number_format($momopayReservedBalance, 2) ?> reserved in pending transfers</div>
                     </div>
                     <div class="col-6 col-lg-auto"><div class="small text-white-50">Credits this month</div><div class="h4 mb-0">GH₵ <?= number_format((float)($momopaySummary['month_credits'] ?? 0), 2) ?></div></div>
                     <div class="col-6 col-lg-auto"><div class="small text-white-50">Transfers this month</div><div class="h4 mb-0">GH₵ <?= number_format((float)($momopaySummary['month_debits'] ?? 0), 2) ?></div></div>
@@ -338,6 +361,7 @@ $momopayCurrentUrl = $momopayIsEmbedded
                                 $isInitiator = (int)$transfer->initiated_by === $userId;
                                 $pendingFirst = (string)$transfer->status === 'Pending First Party';
                                 $pendingRecipient = (string)$transfer->status === 'Pending Second Party';
+                                $waitingHours = (int)($transfer->waiting_hours ?? 0);
                                 $statusClass = match ((string)$transfer->status) {
                                     'Approved' => 'text-bg-success',
                                     'Rejected' => 'text-bg-danger',
@@ -375,7 +399,7 @@ $momopayCurrentUrl = $momopayIsEmbedded
                                     </div>
                                     <div class="small text-muted">MTN <?= esc((string)$transfer->recipient_mtn_number) ?></div>
                                 </td>
-                                <td data-label="Status"><span class="badge momopay-status <?= $statusClass ?>"><?= esc((string)$transfer->status) ?></span><?php if (trim((string)$transfer->reject_reason) !== ''): ?><div class="small text-danger mt-1"><?= esc((string)$transfer->reject_reason) ?></div><?php endif; ?></td>
+                                <td data-label="Status"><span class="badge momopay-status <?= $statusClass ?>"><?= esc((string)$transfer->status) ?></span><?php if ($pendingFirst || $pendingRecipient): ?><div class="small mt-1">Needs <?= $pendingFirst ? 'sender · first party' : 'recipient · second party' ?></div><div class="small <?= $waitingHours >= 24 ? 'text-danger fw-semibold' : 'text-muted' ?>"><?= $waitingHours >= 24 ? '<i class="fa fa-triangle-exclamation me-1" aria-hidden="true"></i>Overdue · ' : 'Waiting · ' ?><?= esc($momopayAgeLabel($waitingHours)) ?></div><?php endif; ?><?php if (trim((string)$transfer->reject_reason) !== ''): ?><div class="small text-danger mt-1"><?= esc((string)$transfer->reject_reason) ?></div><?php endif; ?></td>
                                 <td data-label="Proof / action">
                                     <?php if ($momopayProofUrl($transfer->first_party_proof) !== ''): ?><a class="momopay-proof-link small me-2" href="<?= esc($momopayProofUrl($transfer->first_party_proof)) ?>" target="_blank" rel="noopener noreferrer"><i class="fa fa-image" aria-hidden="true"></i> Sender proof</a><?php endif; ?>
                                     <?php if ($momopayProofUrl($transfer->recipient_proof) !== ''): ?><a class="momopay-proof-link small me-2" href="<?= esc($momopayProofUrl($transfer->recipient_proof)) ?>" target="_blank" rel="noopener noreferrer"><i class="fa fa-image" aria-hidden="true"></i> MTN proof</a><?php endif; ?>
@@ -463,6 +487,10 @@ $momopayCurrentUrl = $momopayIsEmbedded
                                     <?= $momopayProofPreview($transfer->first_party_proof, 'Sender transfer proof') ?>
                                     <?= $momopayProofPreview($transfer->recipient_proof, 'Recipient MTN confirmation') ?>
                                 </div>
+                                <div class="small text-muted mb-3">
+                                    <?php if ($hasSenderProof): ?><div><i class="fa fa-upload me-1" aria-hidden="true"></i> Sender proof uploaded by <?= esc($momopayName((object)['first_name' => $transfer->first_party_first_name, 'last_name' => $transfer->first_party_last_name])) ?><?= !empty($transfer->first_party_submitted_at) ? ' · ' . esc(date('j M Y H:i', strtotime((string)$transfer->first_party_submitted_at))) : '' ?></div><?php endif; ?>
+                                    <?php if ($hasRecipientProof): ?><div><i class="fa fa-upload me-1" aria-hidden="true"></i> MTN proof submitted by <?= esc($momopayName((object)['first_name' => $transfer->reviewer_first_name ?? '', 'last_name' => $transfer->reviewer_last_name ?? ''])) ?><?= !empty($transfer->reviewed_at) ? ' · ' . esc(date('j M Y H:i', strtotime((string)$transfer->reviewed_at))) : '' ?></div><?php endif; ?>
+                                </div>
                             <?php else: ?>
                                 <p class="small text-muted mb-3">No proof has been uploaded yet.</p>
                             <?php endif; ?>
@@ -512,6 +540,66 @@ $momopayCurrentUrl = $momopayIsEmbedded
                     </div>
                 </div>
             <?php endforeach; ?>
+            <details class="momopay-section mt-3">
+                <summary class="momopay-section-head"><span><i class="fa-brands fa-whatsapp text-success me-1" aria-hidden="true"></i> <strong>WhatsApp delivery history</strong><span class="badge rounded-pill text-bg-secondary ms-2"><?= count($momopayNotifications) ?></span><span class="small text-muted ms-2">Assigned staff can retry actionable notifications</span></span></summary>
+                <div class="table-responsive momopay-section-body">
+                    <table class="table table-hover momopay-table mb-0">
+                        <thead><tr><th>Attempt</th><th>Recipient / next action</th><th>Result</th><th>Delivery breakdown</th><th>Action</th></tr></thead>
+                        <tbody>
+                        <?php if (!$momopayNotifications): ?><tr><td colspan="5" class="momopay-empty">No WhatsApp notification attempts yet.</td></tr><?php endif; ?>
+                        <?php foreach ($momopayNotifications as $notification): ?>
+                            <?php
+                                $notificationStatus = (string)$notification->result_status;
+                                $notificationStatusClass = match ($notificationStatus) {
+                                    'sent' => 'text-bg-success',
+                                    'failed', 'partial' => 'text-bg-danger',
+                                    'ready' => 'text-bg-info',
+                                    default => 'text-bg-secondary',
+                                };
+                                $canRetryNotification = (int)$notification->retry_available === 1
+                                    && ((int)$notification->recipient_id === $userId || $momopayIsManager);
+                                $notificationDetails = json_decode((string)$notification->details_json, true);
+                                $notificationReasons = json_decode((string)$notification->reasons_json, true);
+                                $notificationLinks = json_decode((string)$notification->links_json, true);
+                            ?>
+                            <tr>
+                                <td data-label="Attempt"><strong>#<?= (int)$notification->id ?> · <?= esc(ucwords(str_replace('-', ' ', (string)$notification->record_type))) ?> #<?= (int)$notification->record_id ?></strong><div class="small text-muted"><?= esc(date('j M Y H:i', strtotime((string)$notification->date_created))) ?></div></td>
+                                <td data-label="Recipient"><?= esc($momopayName((object)['first_name' => $notification->recipient_first_name, 'last_name' => $notification->recipient_last_name])) ?><div class="small text-muted"><?= esc((string)$notification->next_action) ?></div><?php if (is_array($notificationDetails) && !empty($notificationDetails)): ?><details class="small mt-1"><summary>Message context</summary><div class="mt-1"><?= esc(implode(' · ', array_map(static fn($key, $value): string => ucwords(str_replace('_', ' ', (string)$key)) . ': ' . (is_scalar($value) ? (string)$value : json_encode($value)), array_keys($notificationDetails), array_values($notificationDetails)))) ?></div></details><?php endif; ?></td>
+                                <td data-label="Result"><span class="badge <?= $notificationStatusClass ?>"><?= esc(ucfirst($notificationStatus)) ?></span><div class="small text-muted"><?= esc((string)$notification->notification_label) ?></div></td>
+                                <td data-label="Delivery breakdown" class="small"><span class="text-success">Sent <?= (int)$notification->sent_count ?></span> · <span class="text-primary">Ready <?= (int)$notification->ready_count ?></span> · <span class="text-danger">Failed <?= (int)$notification->failed_count ?></span> · Skipped <?= (int)$notification->skipped_count ?><?php if (is_array($notificationLinks) && $notificationLinks): ?><div class="mt-1"><?php foreach ($notificationLinks as $notificationLink): ?><?php if (is_string($notificationLink) && filter_var($notificationLink, FILTER_VALIDATE_URL) && in_array(strtolower((string)parse_url($notificationLink, PHP_URL_SCHEME)), ['http', 'https'], true)): ?><a class="d-inline-flex me-2" href="<?= esc($notificationLink) ?>" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-whatsapp me-1" aria-hidden="true"></i>Open WhatsApp</a><?php endif; ?><?php endforeach; ?></div><?php endif; ?><?php if (is_array($notificationReasons) && $notificationReasons): ?><details class="mt-1"><summary>Delivery notes</summary><ul class="mb-0"><?php foreach ($notificationReasons as $reason): ?><li><?= esc((string)$reason) ?></li><?php endforeach; ?></ul></details><?php endif; ?></td>
+                                <td data-label="Action"><?php if ($canRetryNotification): ?><form method="post" onsubmit="return confirm('Retry this WhatsApp notification?');"><?= $momopayCsrfField ?><input type="hidden" name="action" value="retry_notification"><input type="hidden" name="notification_attempt_id" value="<?= (int)$notification->id ?>"><input type="hidden" name="notification_section" value="<?= esc(in_array((string)$notification->section, ['transfers', 'reconciliation'], true) ? (string)$notification->section : 'transfers') ?>"><button class="btn btn-sm btn-outline-success" type="submit"><i class="fa-brands fa-whatsapp me-1" aria-hidden="true"></i> Retry</button></form><?php elseif ((int)$notification->retry_available === 1): ?><span class="small text-muted">Recipient or manager only</span><?php else: ?><span class="small text-muted">No retry available</span><?php endif; ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            <details class="momopay-section mt-3">
+                <summary class="momopay-section-head"><span><i class="fa fa-shield-halved text-primary me-1" aria-hidden="true"></i> <strong>Append-only audit history</strong><span class="small text-muted ms-2">Recent workflow and notification events</span></span></summary>
+                <div class="table-responsive momopay-section-body">
+                    <table class="table table-hover momopay-table mb-0">
+                        <thead><tr><th>Date</th><th>Activity</th><th>Record</th><th>Actor</th><th>Event details</th></tr></thead>
+                        <tbody>
+                        <?php if (!$momopayAuditEvents): ?><tr><td colspan="5" class="momopay-empty">No audit events have been recorded yet.</td></tr><?php endif; ?>
+                        <?php foreach ($momopayAuditEvents as $auditEvent): ?>
+                            <?php
+                                $auditDetails = json_decode((string)$auditEvent->details_json, true);
+                                $auditDetailsJson = is_array($auditDetails)
+                                    ? json_encode($auditDetails, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+                                    : (string)$auditEvent->details_json;
+                            ?>
+                            <tr>
+                                <td data-label="Date"><?= esc(date('j M Y H:i', strtotime((string)$auditEvent->date_created))) ?></td>
+                                <td data-label="Activity"><?= esc(ucwords(str_replace('_', ' ', (string)$auditEvent->event_type))) ?></td>
+                                <td data-label="Record"><?= esc(ucwords(str_replace('_', ' ', (string)$auditEvent->entity_type))) ?> #<?= (int)$auditEvent->entity_id ?></td>
+                                <td data-label="Actor"><?= esc($momopayName($auditEvent)) ?></td>
+                                <td data-label="Event details"><details><summary>View details</summary><pre class="momopay-audit-json"><?= esc(is_string($auditDetailsJson) ? $auditDetailsJson : '') ?></pre></details></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </details>
         </section>
 
         <?php if ($momopayIsManager): ?>
@@ -521,7 +609,7 @@ $momopayCurrentUrl = $momopayIsEmbedded
                         <div class="momopay-modal-header"><div><h2 class="h5 mb-1" id="momopayNewTransferTitle">Initiate a transfer</h2><div class="small text-muted">Assign a sender and the MTN account holder in your branch.</div></div><button class="btn-close" type="button" data-momopay-close aria-label="Close"></button></div>
                         <div class="momopay-modal-body">
                             <?= $momopayCsrfField ?><input type="hidden" name="action" value="initiate_transfer">
-                            <div class="mb-3"><label class="form-label" for="momopayAmount">Amount (GHS)</label><input class="form-control" id="momopayAmount" name="amount" type="number" min="0.01" step="0.01" max="<?= esc((string)$momopayBalance) ?>" required></div>
+                            <div class="mb-3"><label class="form-label" for="momopayAmount">Amount (GHS)</label><input class="form-control" id="momopayAmount" name="amount" type="number" min="0.01" step="0.01" max="<?= esc((string)$momopayAvailableBalance) ?>" required><div class="form-text">Available to transfer: GH₵ <?= number_format($momopayAvailableBalance, 2) ?>. Pending transfers are reserved until completed or rejected.</div></div>
                             <div class="mb-3"><label class="form-label" for="momopayFirstParty">First party · sender</label><select class="form-select momopay-transfer-select" id="momopayFirstParty" name="first_party_id" data-momopay-first-party data-placeholder="Search eligible staff" required><option value="">Select eligible staff</option><?php foreach ($momopayTransferStaff as $staff): ?><option value="<?= (int)$staff->id ?>" data-user-id="<?= (int)$staff->id ?>" data-icon="user"><?= esc($momopayName($staff)) ?></option><?php endforeach; ?></select></div>
                             <div class="mb-3"><label class="form-label" for="momopayRecipient">Second party · MTN recipient</label><select class="form-select momopay-transfer-select" id="momopayRecipient" name="recipient_sim_assignment_id" data-momopay-second-party data-placeholder="Search eligible MTN accounts" required><option value="">Select eligible MTN account</option><?php foreach ($momopayMtnAccounts as $account): ?><option value="<?= (int)$account->sim_assignment_id ?>" data-user-id="<?= (int)$account->user_id ?>" data-icon="phone"><?= esc($momopayName($account) . ' · ' . $account->phone_number) ?></option><?php endforeach; ?></select></div>
                             <div><label class="form-label" for="momopayTransferNotes">Transfer instructions <span class="text-muted">(optional)</span></label><input class="form-control" id="momopayTransferNotes" name="notes" maxlength="1000" placeholder="Reference or other instructions"></div>
@@ -568,7 +656,7 @@ $momopayCurrentUrl = $momopayIsEmbedded
                             <tr>
                                 <td data-label="Date"><strong><?= esc(date('j M Y', strtotime((string)$reconciliation->reconciliation_date))) ?></strong><div class="small text-muted">By <?= esc($momopayName((object)['first_name' => $reconciliation->submitter_first_name, 'last_name' => $reconciliation->submitter_last_name])) ?></div></td>
                                 <td data-label="Balances"><div>System GH₵ <?= number_format((float)$reconciliation->system_balance, 2) ?></div><div>Counted GH₵ <?= number_format((float)$reconciliation->counted_balance, 2) ?></div><?php if (abs((float)$reconciliation->counted_balance - (float)$reconciliation->system_balance) > .01): ?><span class="badge text-bg-warning">Variance</span><?php endif; ?></td>
-                                <td data-label="Status"><span class="badge <?= $reconciliation->status === 'Closed' ? 'text-bg-success' : ($reconciliation->status === 'Rejected' ? 'text-bg-danger' : 'text-bg-warning') ?>"><?= esc((string)$reconciliation->status) ?></span><div class="momopay-proof-previews mt-2"><?= $momopayProofPreview($reconciliation->proof_image, 'Reconciliation photo', true) ?></div><?php if (trim((string)$reconciliation->reject_reason) !== ''): ?><div class="small text-danger"><?= esc((string)$reconciliation->reject_reason) ?></div><?php endif; ?></td>
+                                <td data-label="Status"><span class="badge <?= $reconciliation->status === 'Closed' ? 'text-bg-success' : ($reconciliation->status === 'Rejected' ? 'text-bg-danger' : 'text-bg-warning') ?>"><?= esc((string)$reconciliation->status) ?></span><div class="momopay-proof-previews mt-2"><?= $momopayProofPreview($reconciliation->proof_image, 'Reconciliation photo', true) ?></div><div class="small text-muted">Proof by <?= esc($momopayName((object)['first_name' => $reconciliation->proof_uploader_first_name, 'last_name' => $reconciliation->proof_uploader_last_name])) ?><?= !empty($reconciliation->proof_uploaded_at) ? ' · ' . esc(date('j M Y H:i', strtotime((string)$reconciliation->proof_uploaded_at))) : '' ?></div><?php if (trim((string)$reconciliation->notes) !== ''): ?><details class="small mt-1"><summary>Staff notes</summary><div><?= esc((string)$reconciliation->notes) ?></div></details><?php endif; ?><?php if (trim((string)$reconciliation->variance_reason) !== ''): ?><details class="small mt-1"><summary>Reviewer variance explanation</summary><div><?= esc((string)$reconciliation->variance_reason) ?></div></details><?php endif; ?><?php if (trim((string)$reconciliation->reject_reason) !== ''): ?><div class="small text-danger"><?= esc((string)$reconciliation->reject_reason) ?></div><?php endif; ?></td>
                                 <td data-label="Action"><?php if ($canReview): ?><button class="btn btn-sm btn-outline-primary" type="button" data-momopay-open="reconciliation-<?= (int)$reconciliation->id ?>">Review</button><?php else: ?><span class="small text-muted">Second party: <?= esc($momopayName((object)['first_name' => $reconciliation->second_party_first_name, 'last_name' => $reconciliation->second_party_last_name])) ?><br>Closer: <?= esc($momopayName((object)['first_name' => $reconciliation->higher_first_name, 'last_name' => $reconciliation->higher_last_name])) ?></span><?php endif; ?></td>
                             </tr>
                         <?php endforeach; ?>
@@ -582,11 +670,11 @@ $momopayCurrentUrl = $momopayIsEmbedded
                         <div class="momopay-modal-header"><div><h2 class="h5 mb-1" id="momopayReconTitle">Submit end-of-day count</h2><div class="small text-muted">A second party and higher-role reviewer are required.</div></div><button class="btn-close" type="button" data-momopay-close aria-label="Close"></button></div>
                         <div class="momopay-modal-body">
                             <?= $momopayCsrfField ?><input type="hidden" name="action" value="submit_reconciliation">
-                            <div class="mb-3"><label class="form-label" for="momopayCountedBalance">Actual MTN balance (GHS)</label><input class="form-control" id="momopayCountedBalance" name="counted_balance" type="number" min="0" step="0.01" required></div>
+                            <div class="mb-3"><label class="form-label" for="momopayCountedBalance">Actual MTN balance (GHS)</label><input class="form-control" id="momopayCountedBalance" name="counted_balance" type="number" min="0" step="0.01" data-momopay-counted-balance data-system-balance="<?= esc((string)$momopayBalance) ?>" required></div>
                             <div class="mb-3"><label class="form-label" for="momopaySecondParty">Second-party confirmation</label><select class="form-select" id="momopaySecondParty" name="second_party_id" required><option value="">Select branch staff</option><?php foreach ($momopayStaff as $staff): ?><option value="<?= (int)$staff->id ?>"><?= esc($momopayName($staff)) ?></option><?php endforeach; ?></select></div>
                             <div class="mb-3"><label class="form-label" for="momopayHigherRole">Higher-role closer</label><select class="form-select" id="momopayHigherRole" name="assigned_higher_role_id" required><option value="">Select reviewer</option><?php foreach ($momopayHigherRoles as $higher): ?><option value="<?= (int)$higher->id ?>"><?= esc($momopayName($higher)) ?></option><?php endforeach; ?></select></div>
                             <div class="mb-3"><label class="form-label" for="momopayReconProof">MTN balance screenshot</label><input class="form-control" id="momopayReconProof" name="reconciliation_proof" type="file" accept="image/*" required></div>
-                            <div><label class="form-label" for="momopayReconNotes">Notes / variance explanation</label><textarea class="form-control" id="momopayReconNotes" name="notes" rows="2" placeholder="Add context for any difference from system balance"></textarea></div>
+                            <div><label class="form-label" for="momopayReconNotes">Notes / variance explanation</label><textarea class="form-control" id="momopayReconNotes" name="notes" rows="2" data-momopay-reconciliation-notes placeholder="Add context for any difference from system balance"></textarea><div class="form-text" data-momopay-variance-hint>A written explanation is required if the entered count differs from the ledger balance.</div></div>
                         </div>
                         <div class="momopay-modal-footer"><button class="btn btn-outline-secondary" type="button" data-momopay-close>Cancel</button><button class="btn btn-primary" type="submit"<?= (!$momopayStaff || !$momopayHigherRoles) ? ' disabled' : '' ?>>Submit reconciliation</button></div>
                     </form>
@@ -604,13 +692,14 @@ $momopayCurrentUrl = $momopayIsEmbedded
                             <div class="momopay-modal-body">
                                 <p>System: <strong>GH₵ <?= number_format((float)$reconciliation->system_balance, 2) ?></strong> · Counted: <strong>GH₵ <?= number_format((float)$reconciliation->counted_balance, 2) ?></strong></p>
                                 <div class="momopay-proof-previews mb-3"><?= $momopayProofPreview($reconciliation->proof_image, 'Submitted reconciliation photo') ?></div>
+                                <div class="small text-muted mb-3">Proof uploaded by <?= esc($momopayName((object)['first_name' => $reconciliation->proof_uploader_first_name, 'last_name' => $reconciliation->proof_uploader_last_name])) ?><?= !empty($reconciliation->proof_uploaded_at) ? ' · ' . esc(date('j M Y H:i', strtotime((string)$reconciliation->proof_uploaded_at))) : '' ?><?php if (trim((string)$reconciliation->notes) !== ''): ?><div class="mt-1"><strong>Staff notes:</strong> <?= esc((string)$reconciliation->notes) ?></div><?php endif; ?></div>
                                 <?php if ($isSecondParty && $reconciliation->status === 'Pending Second Party'): ?>
                                     <div class="d-flex flex-wrap gap-2 mb-3">
                                         <form method="post"><?= $momopayCsrfField ?><input type="hidden" name="action" value="review_reconciliation"><input type="hidden" name="reconciliation_id" value="<?= (int)$reconciliation->id ?>"><input type="hidden" name="choice" value="confirm"><button class="btn btn-success" type="submit"><i class="fa fa-check me-1" aria-hidden="true"></i> Confirm count</button></form>
                                     </div>
                                     <form method="post" onsubmit="return confirm('Reject this reconciliation?');"><?= $momopayCsrfField ?><input type="hidden" name="action" value="review_reconciliation"><input type="hidden" name="reconciliation_id" value="<?= (int)$reconciliation->id ?>"><input type="hidden" name="choice" value="reject"><label class="form-label">Reject with reason</label><input class="form-control mb-2" name="reason" placeholder="Reason for rejection" required><button class="btn btn-outline-danger" type="submit">Reject reconciliation</button></form>
                                 <?php elseif ($isHigherReviewer && $reconciliation->status === 'Pending Higher Role'): ?>
-                                    <form method="post" class="mb-3"><?= $momopayCsrfField ?><input type="hidden" name="action" value="close_reconciliation"><input type="hidden" name="reconciliation_id" value="<?= (int)$reconciliation->id ?>"><input type="hidden" name="choice" value="close"><label class="form-label">Variance explanation <span class="text-muted">(required if balances differ)</span></label><input class="form-control mb-2" name="reason" placeholder="Explain any variance"><button class="btn btn-primary" type="submit"><i class="fa fa-lock me-1" aria-hidden="true"></i> End day &amp; close</button></form>
+                                    <form method="post" class="mb-3"><?= $momopayCsrfField ?><input type="hidden" name="action" value="close_reconciliation"><input type="hidden" name="reconciliation_id" value="<?= (int)$reconciliation->id ?>"><input type="hidden" name="choice" value="close"><label class="form-label">Variance explanation <span class="text-muted">(required if balances differ)</span></label><input class="form-control mb-2" name="reason" placeholder="Explain any variance"<?= abs((float)$reconciliation->counted_balance - (float)$reconciliation->system_balance) > .01 ? ' required' : '' ?>><button class="btn btn-primary" type="submit"><i class="fa fa-lock me-1" aria-hidden="true"></i> End day &amp; close</button></form>
                                     <form method="post" onsubmit="return confirm('Return this reconciliation for correction?');"><?= $momopayCsrfField ?><input type="hidden" name="action" value="close_reconciliation"><input type="hidden" name="reconciliation_id" value="<?= (int)$reconciliation->id ?>"><input type="hidden" name="choice" value="reject"><label class="form-label">Return for correction</label><input class="form-control mb-2" name="reason" placeholder="Reason for return" required><button class="btn btn-outline-danger" type="submit">Return</button></form>
                                 <?php endif; ?>
                             </div>
@@ -622,10 +711,13 @@ $momopayCurrentUrl = $momopayIsEmbedded
 
         <section class="momopay-tab-panel" id="momopay-panel-statement" role="tabpanel" aria-labelledby="momopay-tab-statement" tabindex="0" data-momopay-panel="statement"<?= $momopaySection !== 'statement' ? ' hidden' : '' ?>>
             <div class="row g-3 mb-3">
-                <div class="col-6 col-xl-3"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-arrow-trend-up" aria-hidden="true"></i></span><div class="small text-muted">All-time credits</div><div class="momopay-metric-value">GH₵ <?= number_format((float)($momopaySummary['total_credits'] ?? 0), 2) ?></div></div></div>
-                <div class="col-6 col-xl-3"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-arrow-trend-down" aria-hidden="true"></i></span><div class="small text-muted">All-time transfers</div><div class="momopay-metric-value">GH₵ <?= number_format((float)($momopaySummary['total_debits'] ?? 0), 2) ?></div></div></div>
-                <div class="col-6 col-xl-3"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-clock" aria-hidden="true"></i></span><div class="small text-muted">Transfers awaiting action</div><div class="momopay-metric-value"><?= $momopayPendingTransfers ?></div></div></div>
-                <div class="col-6 col-xl-3"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-clipboard-check" aria-hidden="true"></i></span><div class="small text-muted">Today’s reconciliation</div><div class="momopay-metric-value fs-5"><?= esc((string)($momopayTodayReconciliation->status ?? 'Required')) ?></div></div></div>
+                <div class="col-6 col-xl-3 col-xxl"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-arrow-trend-up" aria-hidden="true"></i></span><div class="small text-muted">All-time credits</div><div class="momopay-metric-value">GH₵ <?= number_format((float)($momopaySummary['total_credits'] ?? 0), 2) ?></div></div></div>
+                <div class="col-6 col-xl-3 col-xxl"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-arrow-trend-down" aria-hidden="true"></i></span><div class="small text-muted">All-time payouts</div><div class="momopay-metric-value">GH₵ <?= number_format((float)($momopaySummary['total_debits'] ?? 0), 2) ?></div></div></div>
+                <div class="col-6 col-xl-3 col-xxl"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-hourglass-start" aria-hidden="true"></i></span><div class="small text-muted">Awaiting first party</div><div class="momopay-metric-value"><?= (int)($momopaySummary['pending_first_party'] ?? 0) ?></div></div></div>
+                <div class="col-6 col-xl-3 col-xxl"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-hourglass-half" aria-hidden="true"></i></span><div class="small text-muted">Awaiting second party</div><div class="momopay-metric-value"><?= (int)($momopaySummary['pending_second_party'] ?? 0) ?></div></div></div>
+                <div class="col-6 col-xl-3 col-xxl"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-stopwatch" aria-hidden="true"></i></span><div class="small text-muted">Average completion · 30 days</div><div class="momopay-metric-value fs-5"><?= esc($momopayAvgCompletionLabel) ?></div></div></div>
+                <div class="col-6 col-xl-3 col-xxl"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-scale-balanced" aria-hidden="true"></i></span><div class="small text-muted">Closed variance · this month</div><div class="momopay-metric-value">GH₵ <?= number_format((float)($momopaySummary['month_abs_variance'] ?? 0), 2) ?></div><div class="small text-muted"><?= (int)($momopaySummary['month_closed_reconciliations'] ?? 0) ?> reconciliations</div></div></div>
+                <div class="col-6 col-xl-3 col-xxl"><div class="momopay-metric"><span class="momopay-metric-icon mb-2"><i class="fa fa-clipboard-check" aria-hidden="true"></i></span><div class="small text-muted">Today’s reconciliation</div><div class="momopay-metric-value fs-5"><?= esc((string)($momopayTodayReconciliation->status ?? 'Required')) ?></div></div></div>
             </div>
             <section class="momopay-section mb-3">
                 <div class="momopay-section-head">
@@ -846,6 +938,24 @@ $momopayCurrentUrl = $momopayIsEmbedded
             }
         }
     });
+
+    const countedBalance = root.querySelector('[data-momopay-counted-balance]');
+    const reconciliationNotes = root.querySelector('[data-momopay-reconciliation-notes]');
+    const varianceHint = root.querySelector('[data-momopay-variance-hint]');
+    const syncVarianceNotes = () => {
+        if (!countedBalance || !reconciliationNotes) return;
+        const counted = Number(countedBalance.value);
+        const system = Number(countedBalance.dataset.systemBalance);
+        const hasVariance = countedBalance.value !== '' && Number.isFinite(counted)
+            && Number.isFinite(system) && Math.abs(counted - system) > 0.01;
+        reconciliationNotes.required = hasVariance;
+        if (varianceHint) {
+            varianceHint.textContent = hasVariance
+                ? 'Required: explain why the entered count differs from the ledger balance.'
+                : 'A written explanation is required if the entered count differs from the ledger balance.';
+        }
+    };
+    countedBalance?.addEventListener('input', syncVarianceNotes);
 
     const initializeTransferSelects = () => {
         const jquery = window.jQuery;

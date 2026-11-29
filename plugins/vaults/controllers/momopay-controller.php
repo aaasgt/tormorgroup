@@ -13,6 +13,9 @@ $isOperationsView = (string)(URL(1) ?? '') === 'vaults'
 $action = trim((string)($postdata['action'] ?? ''));
 $returnSection = match ($action) {
     'initiate_transfer', 'edit_transfer', 'cancel_transfer', 'first_party_submit', 'recipient_review' => 'transfers',
+    'retry_notification' => in_array((string)($postdata['notification_section'] ?? ''), ['transfers', 'reconciliation'], true)
+        ? (string)$postdata['notification_section']
+        : 'transfers',
     'submit_reconciliation', 'review_reconciliation', 'close_reconciliation' => 'reconciliation',
     default => 'overview',
 };
@@ -33,7 +36,7 @@ $uploadMomopayProof = static function (\Core\Request $request, string $field): s
     if ((int)($_FILES[$field]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         throw new \InvalidArgumentException('The transaction photo could not be uploaded. Choose the file again.');
     }
-    if ((int)($_FILES[$field]['size'] ?? 0) > 5 * 1024 * 1024) {
+    if ((int)($_FILES[$field]['size'] ?? 0) <= 0 || (int)($_FILES[$field]['size'] ?? 0) > 5 * 1024 * 1024) {
         throw new \InvalidArgumentException('Transaction photos must be 5MB or smaller.');
     }
     $image = @getimagesize((string)($_FILES[$field]['tmp_name'] ?? ''));
@@ -47,6 +50,7 @@ $uploadMomopayProof = static function (\Core\Request $request, string $field): s
     if (!isset($extensions[$mime])) {
         throw new \InvalidArgumentException('Upload a valid JPEG, PNG, WebP, or GIF image.');
     }
+    $_FILES[$field]['type'] = $mime;
     $_FILES[$field]['name'] = 'momopay-proof.' . $extensions[$mime];
     $request->upload_max_size = 5;
     $request->upload_folder = 'uploads/vaults/momopay';
@@ -113,6 +117,37 @@ try {
         throw new \RuntimeException('The Momopay e-Vault has not been set up for your branch yet.');
     }
     $vaultId = (int)$vault->id;
+
+    if ($action === 'retry_notification') {
+        $attemptId = (int)($postdata['notification_attempt_id'] ?? 0);
+        $attempt = \Vaults\Momopay\notificationAttempt($branchId, $attemptId);
+        if (!$attempt) {
+            throw new \RuntimeException('The WhatsApp notification attempt was not found in this branch.');
+        }
+        if ((int)$attempt->recipient_id !== $userId && !\Vaults\canManage()) {
+            throw new \RuntimeException('Only the assigned recipient or a higher-role user can resend this notification.');
+        }
+        if (!\Vaults\Momopay\notificationRetryIsCurrent($branchId, $attemptId, (int)$attempt->recipient_id)) {
+            throw new \RuntimeException('This notification is no longer actionable, so it cannot be resent.');
+        }
+        $details = json_decode((string)$attempt->details_json, true);
+        if (!is_array($details)) {
+            throw new \RuntimeException('The saved notification details are invalid; contact an administrator.');
+        }
+        \Vaults\Momopay\notifyActionRequired(
+            (int)$attempt->recipient_id,
+            (string)$attempt->record_type,
+            (int)$attempt->record_id,
+            (string)$attempt->next_action,
+            $details,
+            (string)$attempt->section,
+            $branchId,
+            $attemptId
+        );
+        message_success('WhatsApp retry attempt recorded. Review the delivery result.');
+        redirect($returnUrl);
+        exit;
+    }
 
     if ($action === 'initiate_transfer') {
         if (!\Vaults\canManage()) {
@@ -209,6 +244,12 @@ try {
         if ($db->has_error || $transferId <= 0) {
             throw new \RuntimeException('Unable to save the Momopay transfer request: ' . $db->error);
         }
+        \Vaults\Momopay\appendAuditEvent($db, $branchId, 'transfer', $transferId, 'transfer_initiated', $userId, [
+            'amount' => $amount,
+            'first_party_id' => $firstPartyId,
+            'recipient_user_id' => $recipientUserId,
+            'recipient_mtn_number' => trim((string)$simRows[0]->phone_number),
+        ]);
         if (!$db->commit()) {
             throw new \RuntimeException('Unable to save the Momopay transfer request.');
         }
@@ -325,6 +366,15 @@ try {
         if ($db->has_error || $db->affected_rows !== 1) {
             throw new \RuntimeException('The transfer request could not be updated. Refresh and retry.');
         }
+        \Vaults\Momopay\appendAuditEvent($db, $branchId, 'transfer', $transferId, 'transfer_edited', $userId, [
+            'previous_amount' => (float)$transfer->amount,
+            'amount' => $amount,
+            'previous_first_party_id' => (int)$transfer->first_party_id,
+            'first_party_id' => $firstPartyId,
+            'previous_recipient_user_id' => (int)$transfer->recipient_user_id,
+            'recipient_user_id' => $recipientUserId,
+            'recipient_mtn_number' => trim((string)$simRows[0]->phone_number),
+        ]);
         if (!$db->commit()) {
             throw new \RuntimeException('Unable to commit the updated transfer request.');
         }
@@ -383,6 +433,9 @@ try {
         if ($db->has_error || $db->affected_rows !== 1) {
             throw new \RuntimeException('The transfer request changed before rejection was recorded.');
         }
+        \Vaults\Momopay\appendAuditEvent($db, $branchId, 'transfer', $transferId, 'transfer_rejected_before_sender_action', $userId, [
+            'reason' => $reason,
+        ]);
         if (!$db->commit()) {
             throw new \RuntimeException('Unable to save the transfer rejection.');
         }
@@ -410,6 +463,9 @@ try {
             if ($reason === '') {
                 throw new \InvalidArgumentException('Enter a reason before rejecting this request.');
             }
+            if (!$db->beginTransaction()) {
+                throw new \RuntimeException('Unable to start the transfer rejection.');
+            }
             $db->query(
                 'UPDATE momopay_transfers SET status = \'Rejected\', reject_reason = :reason, date_updated = :date_updated
                  WHERE id = :id AND first_party_id = :first_party_id AND status IN (\'Pending First Party\', \'Pending Second Party\')',
@@ -417,6 +473,12 @@ try {
             );
             if ($db->has_error || $db->affected_rows !== 1) {
                 throw new \RuntimeException('This transfer request changed before your decision was recorded.');
+            }
+            \Vaults\Momopay\appendAuditEvent($db, $branchId, 'transfer', $transferId, 'transfer_rejected_by_sender', $userId, [
+                'reason' => $reason,
+            ]);
+            if (!$db->commit()) {
+                throw new \RuntimeException('The transfer rejection could not be saved.');
             }
             message_success('Transfer request rejected.');
             redirect($returnUrl);
@@ -427,6 +489,9 @@ try {
         }
         $request = new \Core\Request;
         $proof = $uploadMomopayProof($request, 'first_party_proof');
+        if (!$db->beginTransaction()) {
+            throw new \RuntimeException('Unable to start the proof submission.');
+        }
         $db->query(
             "UPDATE momopay_transfers
              SET first_party_proof = :proof, status = 'Pending Second Party',
@@ -443,6 +508,13 @@ try {
         );
         if ($db->has_error || $db->affected_rows !== 1) {
             throw new \RuntimeException('The transaction proof could not be saved. Refresh and retry.');
+        }
+        \Vaults\Momopay\appendAuditEvent($db, $branchId, 'transfer', $transferId, 'sender_proof_uploaded', $userId, [
+            'proof' => basename($proof),
+            'uploaded_at' => $now,
+        ]);
+        if (!$db->commit()) {
+            throw new \RuntimeException('The transaction proof could not be committed.');
         }
         \Vaults\Momopay\notifyActionRequired(
             (int)$transfer->recipient_user_id,
@@ -496,8 +568,14 @@ try {
                     'id' => $transferId,
                 ]
             );
-            if ($db->has_error || $db->affected_rows !== 1 || !$db->commit()) {
+            if ($db->has_error || $db->affected_rows !== 1) {
                 throw new \RuntimeException('The rejection could not be saved.');
+            }
+            \Vaults\Momopay\appendAuditEvent($db, $branchId, 'transfer', $transferId, 'transfer_rejected_by_recipient', $userId, [
+                'reason' => $reason,
+            ]);
+            if (!$db->commit()) {
+                throw new \RuntimeException('The rejection could not be committed.');
             }
             message_success('Transfer request rejected; the vault balance is unchanged.');
             redirect($returnUrl);
@@ -544,8 +622,17 @@ try {
                 'id' => $transferId,
             ]
         );
-        if ($db->has_error || $db->affected_rows !== 1 || !$db->commit()) {
+        if ($db->has_error || $db->affected_rows !== 1) {
             throw new \RuntimeException('The transfer approval could not be completed.');
+        }
+        \Vaults\Momopay\appendAuditEvent($db, $branchId, 'transfer', $transferId, 'transfer_approved', $userId, [
+            'amount' => (float)$transfer->amount,
+            'recipient_mtn_number' => trim((string)$transfer->recipient_mtn_number),
+            'proof' => basename($recipientProof),
+            'approved_at' => $now,
+        ]);
+        if (!$db->commit()) {
+            throw new \RuntimeException('The transfer approval could not be committed.');
         }
         message_success('Recipient confirmed the MTN credit and approved the transfer. The e-Vault balance has been updated.');
         redirect($returnUrl);
@@ -572,22 +659,32 @@ try {
         }
         $proof = $uploadMomopayProof(new \Core\Request, 'reconciliation_proof');
         $reconciliationDate = date('Y-m-d');
+        if (!$db->beginTransaction()) {
+            throw new \RuntimeException('Unable to start the end-of-day reconciliation.');
+        }
+        $db->query('SELECT id FROM momopay_vaults WHERE id = :id FOR UPDATE', ['id' => $vaultId]);
         $systemBalance = \Vaults\Momopay\balance($vaultId);
         $existingRows = $db->query(
             'SELECT * FROM momopay_reconciliations
              WHERE branch_id = :branch_id AND reconciliation_date = :reconciliation_date
-             LIMIT 1',
+             LIMIT 1 FOR UPDATE',
             ['branch_id' => $branchId, 'reconciliation_date' => $reconciliationDate]
         ) ?: [];
         $existing = $existingRows[0] ?? null;
         if ($existing && !in_array((string)$existing->status, ['Rejected'], true)) {
             throw new \RuntimeException('Today’s reconciliation is already submitted or closed.');
         }
+        $variance = abs($countedBalance - $systemBalance) > 0.01;
+        if ($variance && $notes === '') {
+            throw new \InvalidArgumentException('Explain the balance difference in the reconciliation notes before submitting.');
+        }
         if ($existing) {
             $db->query(
                 "UPDATE momopay_reconciliations
                  SET vault_id = :vault_id, system_balance = :system_balance, counted_balance = :counted_balance,
-                     proof_image = :proof, notes = :notes, status = 'Pending Second Party',
+                     proof_image = :proof, proof_uploaded_by = :proof_uploaded_by,
+                     proof_uploaded_at = :proof_uploaded_at, notes = :notes, variance_reason = NULL,
+                     status = 'Pending Second Party',
                      submitted_by = :submitted_by, second_party_id = :second_party,
                      second_party_confirmed_by = NULL, second_party_confirmed_at = NULL,
                      assigned_higher_role_id = :higher_role, closed_by = NULL, closed_at = NULL,
@@ -598,6 +695,8 @@ try {
                     'system_balance' => $systemBalance,
                     'counted_balance' => $countedBalance,
                     'proof' => $proof,
+                    'proof_uploaded_by' => $userId,
+                    'proof_uploaded_at' => $now,
                     'notes' => $notes,
                     'submitted_by' => $userId,
                     'second_party' => $secondPartyId,
@@ -606,13 +705,18 @@ try {
                     'id' => (int)$existing->id,
                 ]
             );
+            if ($db->has_error || $db->affected_rows !== 1) {
+                throw new \RuntimeException('Unable to resubmit the Momopay reconciliation: ' . $db->error);
+            }
         } else {
             $db->query(
                 "INSERT INTO momopay_reconciliations
-                    (vault_id, branch_id, reconciliation_date, system_balance, counted_balance, proof_image, notes,
+                    (vault_id, branch_id, reconciliation_date, system_balance, counted_balance, proof_image,
+                     proof_uploaded_by, proof_uploaded_at, notes,
                      status, submitted_by, second_party_id, assigned_higher_role_id, date_created)
                  VALUES
-                    (:vault_id, :branch_id, :reconciliation_date, :system_balance, :counted_balance, :proof, :notes,
+                    (:vault_id, :branch_id, :reconciliation_date, :system_balance, :counted_balance, :proof,
+                     :proof_uploaded_by, :proof_uploaded_at, :notes,
                      'Pending Second Party', :submitted_by, :second_party, :higher_role, :date_created)",
                 [
                     'vault_id' => $vaultId,
@@ -621,6 +725,8 @@ try {
                     'system_balance' => $systemBalance,
                     'counted_balance' => $countedBalance,
                     'proof' => $proof,
+                    'proof_uploaded_by' => $userId,
+                    'proof_uploaded_at' => $now,
                     'notes' => $notes,
                     'submitted_by' => $userId,
                     'second_party' => $secondPartyId,
@@ -635,6 +741,27 @@ try {
         $reconciliationId = $existing
             ? (int)$existing->id
             : (int)$db->insert_id;
+        if ($reconciliationId > 0) {
+            \Vaults\Momopay\appendAuditEvent(
+                $db,
+                $branchId,
+                'reconciliation',
+                $reconciliationId,
+                $existing ? 'reconciliation_resubmitted' : 'reconciliation_submitted',
+                $userId,
+                [
+                    'reconciliation_date' => $reconciliationDate,
+                    'system_balance' => $systemBalance,
+                    'counted_balance' => $countedBalance,
+                    'variance' => round($countedBalance - $systemBalance, 2),
+                    'notes' => $notes,
+                    'proof' => basename($proof),
+                ]
+            );
+        }
+        if (!$db->commit()) {
+            throw new \RuntimeException('Unable to commit the Momopay reconciliation.');
+        }
         if ($reconciliationId <= 0) {
             error_log('[momopay-whatsapp] Reconciliation saved without a record ID; second-party notification skipped.');
         } else {
@@ -664,16 +791,24 @@ try {
         if (!in_array($choice, ['confirm', 'reject'], true) || ($choice === 'reject' && $reason === '')) {
             throw new \InvalidArgumentException('Choose confirm or provide a reason for rejecting reconciliation.');
         }
+        if (!$db->beginTransaction()) {
+            throw new \RuntimeException('Unable to start reconciliation review.');
+        }
         $reconciliationRows = $db->query(
             "SELECT * FROM momopay_reconciliations
              WHERE id = :id AND branch_id = :branch_id AND second_party_id = :second_party_id
                AND status = 'Pending Second Party'
-             LIMIT 1",
+             LIMIT 1 FOR UPDATE",
             ['id' => $reconciliationId, 'branch_id' => $branchId, 'second_party_id' => $userId]
         ) ?: [];
         $reconciliation = $reconciliationRows[0] ?? null;
         if (!$reconciliation) {
             throw new \RuntimeException('This reconciliation is not assigned to you for second-party confirmation.');
+        }
+        if ($choice === 'confirm'
+            && abs((float)$reconciliation->counted_balance - (float)$reconciliation->system_balance) > 0.01
+            && trim((string)$reconciliation->notes) === '') {
+            throw new \RuntimeException('This reconciliation has a balance difference but no staff explanation. Return it for correction.');
         }
         $confirmed = $choice === 'confirm' ? $userId : null;
         $status = $choice === 'confirm' ? 'Pending Higher Role' : 'Rejected';
@@ -693,6 +828,18 @@ try {
         );
         if ($db->has_error || $db->affected_rows !== 1) {
             throw new \RuntimeException('The reconciliation changed before your decision was recorded.');
+        }
+        \Vaults\Momopay\appendAuditEvent(
+            $db,
+            $branchId,
+            'reconciliation',
+            $reconciliationId,
+            $choice === 'confirm' ? 'reconciliation_confirmed_by_second_party' : 'reconciliation_rejected_by_second_party',
+            $userId,
+            ['reason' => $choice === 'reject' ? $reason : null, 'status' => $status]
+        );
+        if (!$db->commit()) {
+            throw new \RuntimeException('The second-party reconciliation decision could not be committed.');
         }
         if ($choice === 'confirm') {
             \Vaults\Momopay\notifyActionRequired(
@@ -737,11 +884,14 @@ try {
         if ($choice === 'reject' && $reason === '') {
             throw new \InvalidArgumentException('Enter a reason before rejecting this reconciliation.');
         }
+        if (!$db->beginTransaction()) {
+            throw new \RuntimeException('Unable to start higher-role reconciliation review.');
+        }
         $rows = $db->query(
             "SELECT * FROM momopay_reconciliations
              WHERE id = :id AND branch_id = :branch_id AND assigned_higher_role_id = :reviewer_id
                AND status = 'Pending Higher Role'
-             LIMIT 1",
+             LIMIT 1 FOR UPDATE",
             ['id' => $reconciliationId, 'branch_id' => $branchId, 'reviewer_id' => $userId]
         ) ?: [];
         $reconciliation = $rows[0] ?? null;
@@ -759,19 +909,39 @@ try {
         $db->query(
             "UPDATE momopay_reconciliations
              SET status = :status, closed_by = :closed_by, closed_at = :closed_at,
-                 reject_reason = :reason, date_updated = :date_updated
+                 reject_reason = :reject_reason, variance_reason = :variance_reason,
+                 date_updated = :date_updated
              WHERE id = :id AND status = 'Pending Higher Role'",
             [
                 'status' => $choice === 'close' ? 'Closed' : 'Rejected',
                 'closed_by' => $userId,
                 'closed_at' => $now,
-                'reason' => $reason !== '' ? $reason : null,
+                'reject_reason' => $choice === 'reject' ? $reason : null,
+                'variance_reason' => $choice === 'close'
+                    && abs((float)$reconciliation->counted_balance - (float)$reconciliation->system_balance) > 0.01
+                    ? $reason
+                    : null,
                 'date_updated' => $now,
                 'id' => $reconciliationId,
             ]
         );
         if ($db->has_error || $db->affected_rows !== 1) {
             throw new \RuntimeException('The reconciliation could not be closed. Refresh and try again.');
+        }
+        \Vaults\Momopay\appendAuditEvent(
+            $db,
+            $branchId,
+            'reconciliation',
+            $reconciliationId,
+            $choice === 'close' ? 'reconciliation_closed' : 'reconciliation_returned_by_higher_role',
+            $userId,
+            [
+                'reason' => $reason !== '' ? $reason : null,
+                'variance' => round((float)$reconciliation->counted_balance - (float)$reconciliation->system_balance, 2),
+            ]
+        );
+        if (!$db->commit()) {
+            throw new \RuntimeException('The higher-role reconciliation decision could not be committed.');
         }
         if ($choice === 'reject') {
             \Vaults\Momopay\notifyActionRequired(
