@@ -242,6 +242,16 @@ if (!empty($row)) {
 				goto end_edit;
 			}
 
+			try {
+				ezwich_sync_momopay_vault_credit((object)array_merge((array)$row, $updateData), (int)$user_id);
+			} catch (\Throwable $e) {
+				$ezwich->errors['transaction_status'] = 'Ezwich was updated, but its Momopay e-Vault ledger could not be synchronized: ' . $e->getMessage();
+				error_log('EZWICH MOMOPAY VAULT SYNC FAILED (EDIT) for transaction ' . (int)$row->id . ': ' . $e->getMessage());
+				set_value('errors', array_merge($ezwich->errors, $req->upload_errors));
+				message_fail($ezwich->errors['transaction_status']);
+				goto end_edit;
+			}
+
 			if (!ezwich_sync_charge_commission((object)array_merge((array)$row, $updateData), (int)$user_id)) {
 				error_log('EZWICH CHARGE COMMISSION SYNC FAILED (EDIT) for transaction ' . (int)$row->id);
 			}

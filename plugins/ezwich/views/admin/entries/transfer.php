@@ -24,11 +24,11 @@
 			width: 100%;
 			margin-top: .75rem;
 			padding: 1rem;
-			border: 1px solid rgba(148, 163, 184, .28);
+			border: 1px solid var(--bs-border-color);
 			border-radius: 18px;
-			color: #f8fafc;
-			background: linear-gradient(135deg, #0f172a 0%, #172554 58%, #1e3a5f 100%);
-			box-shadow: 0 14px 30px rgba(15, 23, 42, .18);
+			color: var(--bs-body-color);
+			background: var(--bs-tertiary-bg);
+			box-shadow: 0 8px 20px rgba(15, 23, 42, .06);
 		}
 		.ezwich-charge-summary[hidden] {
 			display: none !important;
@@ -45,8 +45,9 @@
 			height: 2.4rem;
 			place-items: center;
 			border-radius: 12px;
-			color: #fde68a;
-			background: rgba(250, 204, 21, .14);
+			border: 1px solid var(--bs-border-color);
+			color: var(--bs-warning-text-emphasis, var(--bs-warning));
+			background: var(--bs-body-bg);
 		}
 		.ezwich-charge-summary__heading strong,
 		.ezwich-charge-summary__heading small {
@@ -54,27 +55,28 @@
 		}
 		.ezwich-charge-summary__heading small {
 			margin-top: .1rem;
-			color: #cbd5e1;
+			color: var(--bs-secondary-color);
 		}
 		.ezwich-charge-summary__grid {
 			display: grid;
-			grid-template-columns: repeat(3, minmax(0, 1fr));
+			grid-template-columns: minmax(0, 1fr);
 			gap: .6rem;
 		}
 		.ezwich-charge-summary__item {
 			display: flex;
+			align-items: center;
+			justify-content: space-between;
 			min-width: 0;
 			box-sizing: border-box;
-			flex-direction: column;
-			gap: .35rem;
+			gap: 1rem;
 			padding: .75rem;
-			border: 1px solid rgba(203, 213, 225, .16);
+			border: 1px solid var(--bs-border-color);
 			border-radius: 13px;
-			background: rgba(255, 255, 255, .06);
+			background: var(--bs-body-bg);
 		}
 		.ezwich-charge-summary__item span {
 			min-width: 0;
-			color: #cbd5e1;
+			color: var(--bs-secondary-color);
 			font-size: .75rem;
 			overflow-wrap: anywhere;
 		}
@@ -82,25 +84,25 @@
 			max-width: 100%;
 			font-size: clamp(.78rem, 3.2vw, 1.05rem);
 			font-variant-numeric: tabular-nums;
+			text-align: right;
 			overflow-wrap: anywhere;
 		}
 		.ezwich-charge-summary__item--sent {
-			border-color: rgba(110, 231, 183, .38);
-			background: linear-gradient(135deg, rgba(16, 185, 129, .2), rgba(16, 185, 129, .08));
+			border-color: rgba(var(--bs-success-rgb), .38);
+			background: rgba(var(--bs-success-rgb), .08);
 		}
 		.ezwich-charge-summary__item--sent strong {
-			color: #a7f3d0;
+			color: var(--bs-success);
 		}
 		@media (max-width: 520px) {
 			.ezwich-charge-summary {
 				padding: .85rem;
 			}
 			.ezwich-charge-summary__grid {
-				grid-template-columns: 1fr;
 				gap: .45rem;
 			}
 			.ezwich-charge-summary__item {
-				align-items: flex-start;
+				gap: .75rem;
 			}
 		}
 

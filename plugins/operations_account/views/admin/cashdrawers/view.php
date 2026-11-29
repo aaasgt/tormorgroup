@@ -2,6 +2,8 @@
 $viewRouteVars = get_value();
 $viewRouteVars = is_array($viewRouteVars) ? $viewRouteVars : [];
 $admin_route = (string)($viewRouteVars['admin_route'] ?? 'admin');
+require_once dirname(__DIR__, 4) . '/vaults/helpers/momopay.php';
+
 $plugin_route = (string)($viewRouteVars['plugin_route'] ?? 'operations_accounts');
 if(user_can('view_wallet_details')):
 ?>
@@ -1095,6 +1097,25 @@ window.toggleDenoHistoryModal = function() {
             </div>
         <?php endif; ?>
     </div>
+
+    <?php
+    try {
+        $momopayDb = new \Core\Database;
+        $momopayBranchRows = $momopayDb->query(
+            'SELECT branch_id FROM users WHERE id = :user_id LIMIT 1',
+            ['user_id' => (int)($row->user_id ?? 0)]
+        ) ?: [];
+        $momopayBranchId = (int)($momopayBranchRows[0]->branch_id ?? 0);
+        $momopayCurrentUserId = (int)(get_session()->id ?? 0);
+        if ($momopayBranchId > 0
+            && (user_can('is_admin') || \Vaults\Momopay\branchIdForUser($momopayCurrentUserId) === $momopayBranchId)) {
+            echo \Vaults\Momopay\cashdrawerPanelHtml($momopayBranchId);
+        }
+    } catch (\Throwable $e) {
+        error_log('[operations-account] Momopay cashdrawer panel failed: ' . $e->getMessage());
+        echo '<div class="alert alert-warning">Momopay e-Vault balance is temporarily unavailable.</div>';
+    }
+    ?>
 
     <!-- Channels Grid -->
     <div class="channels-grid">

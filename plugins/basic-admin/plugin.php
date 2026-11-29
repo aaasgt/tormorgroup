@@ -598,6 +598,11 @@ if (!empty($user_id)) {
 $isAddCashdrawerPage = ((URL(1) ?? '') === 'operations_accounts' && (URL(2) ?? '') === 'add_cashdrawer');
 $isOperationsAccountsHome = ((URL(1) ?? '') === 'operations_accounts' && (string)(URL(2) ?? '') === '');
 $isReconPage = ((URL(1) ?? '') === 'back_office' && (URL(2) ?? '') === 'reconciliation');
+$isMomopayPage = (((URL(1) ?? '') === 'vaults')
+        && (((URL(2) ?? '') === 'momopay') || (string)($_GET['tab'] ?? '') === 'momopay'))
+    || (((URL(1) ?? '') === 'back_office')
+        && (string)(URL(2) ?? '') === 'list'
+        && (string)($_GET['vault_section'] ?? '') === 'momopay');
 $isBackOfficePage = ((URL(1) ?? '') === 'back_office');
 $hasLateReconAccess = false;
 $lateReconAccessId = 0;
@@ -641,12 +646,42 @@ if (!$isForcedPasswordChangePage && !$isForcedCashdrawerCreationPage && $isAfter
     if (function_exists('attendance_mark_absentees_after_work_close')) {
         attendance_mark_absentees_after_work_close($db, $nowGate);
     }
-    if (!$hasCashdrawerToday && !$hasLateReconAccess) {
+    if (!$hasCashdrawerToday && !$hasLateReconAccess && !$isMomopayPage) {
         message_fail('Work has closed for today. You did not open a cashdrawer.');
         redirect('login');
     } else {
+        if (!$isMomopayPage && function_exists('Vaults\\Momopay\\branchIdForUser')) {
+            try {
+                $momopayBranchId = \Vaults\Momopay\branchIdForUser((int)$user_id);
+                if ($momopayBranchId > 0) {
+                    $momopayVault = \Vaults\Momopay\vaultForBranch($momopayBranchId);
+                    $momopayClosedRows = $db->query(
+                        "SELECT id FROM momopay_reconciliations
+                         WHERE branch_id = :branch_id AND reconciliation_date = :reconciliation_date
+                           AND status = 'Closed'
+                         LIMIT 1",
+                        [
+                            'branch_id' => $momopayBranchId,
+                            'reconciliation_date' => $nowGate ? $nowGate->format('Y-m-d') : date('Y-m-d'),
+                        ]
+                    ) ?: [];
+                    if ($db->has_error) {
+                        throw new \RuntimeException('Unable to verify Momopay end-of-day reconciliation: ' . $db->error);
+                    }
+                    if (!$momopayVault || !$momopayClosedRows) {
+                        message_fail('Complete and close your branch Momopay e-Vault reconciliation before ending the workday.');
+                        redirect('admin/vaults?tab=momopay');
+                    }
+                }
+            } catch (\Throwable $e) {
+                error_log('[basic-admin] Momopay end-of-day gate failed: ' . $e->getMessage());
+                message_fail('Unable to verify the branch Momopay reconciliation. Complete it or contact an administrator.');
+                redirect('admin/vaults?tab=momopay');
+            }
+        }
+
         // If cashdrawer exists but reconciliation is missing, force reconciliation.
-        if (!$isReconPage && $db->table_exists(['reconciliations_summary'])) {
+        if (!$isReconPage && !$isMomopayPage && $db->table_exists(['reconciliations_summary'])) {
             $start = ($nowGate ? $nowGate->format('Y-m-d') : date('Y-m-d')) . ' 00:00:00';
             $end = ($nowGate ? (clone $nowGate)->modify('+1 day')->format('Y-m-d') : date('Y-m-d', strtotime('+1 day'))) . ' 00:00:00';
             $reconRows = $db->query(
@@ -663,7 +698,7 @@ if (!$isForcedPasswordChangePage && !$isForcedCashdrawerCreationPage && $isAfter
     }
 }
 
-if (!$isForcedPasswordChangePage && !$hasCashdrawerToday && !$hasLateReconAccess && !$isAddCashdrawerPage && !$isOperationsAccountsHome && !$isBeforeOpen && !$isAfterClose) {
+if (!$isForcedPasswordChangePage && !$hasCashdrawerToday && !$hasLateReconAccess && !$isMomopayPage && !$isAddCashdrawerPage && !$isOperationsAccountsHome && !$isBeforeOpen && !$isAfterClose) {
     message_fail('Please open a cashdrawer for today to continue.');
     redirect('admin/operations_accounts/add_cashdrawer');
 }

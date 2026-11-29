@@ -1,5 +1,6 @@
 <?php
 require_once dirname(__DIR__, 2) . '/users-manager/helpers/shared-account-assignments.php';
+require_once dirname(__DIR__, 2) . '/vaults/helpers/momopay.php';
 
 // Set timezone to Accra
 
@@ -2115,6 +2116,23 @@ try {
         }
 
         $html .= "</div></header>";
+
+        try {
+            $drawerBranchRows = $db->query(
+                'SELECT u.branch_id FROM cashdrawers c INNER JOIN users u ON u.id = c.user_id WHERE c.id = :drawer_id LIMIT 1',
+                ['drawer_id' => $drawerId]
+            ) ?: [];
+            $drawerBranchId = (int)($drawerBranchRows[0]->branch_id ?? 0);
+            $currentSession = get_session();
+            $currentUserId = (int)($currentSession->id ?? 0);
+            if ($drawerBranchId > 0
+                && (\user_can('is_admin') || \Vaults\Momopay\branchIdForUser($currentUserId) === $drawerBranchId)) {
+                $html .= \Vaults\Momopay\cashdrawerPanelHtml($drawerBranchId);
+            }
+        } catch (\Throwable $e) {
+            error_log('[basic-admin] Momopay cashdrawer panel failed: ' . $e->getMessage());
+            $html .= "<div class='alert alert-warning mx-3'>Momopay e-Vault balance is temporarily unavailable.</div>";
+        }
 
 
 

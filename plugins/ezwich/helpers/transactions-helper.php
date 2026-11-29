@@ -35,6 +35,60 @@ if (!function_exists('ezwich_status_is_declined')) {
     }
 }
 
+if (!function_exists('ezwich_sync_momopay_vault_credit')) {
+    function ezwich_sync_momopay_vault_credit(object $transaction, int $actorUserId): void
+    {
+        $transactionType = trim((string)($transaction->transaction_type ?? ''));
+        if (!in_array(strtolower($transactionType), ['transfer', 'withdrawal'], true)) {
+            return;
+        }
+        $sourceType = strcasecmp($transactionType, 'Withdrawal') === 0
+            ? 'ezwich_withdrawal'
+            : 'ezwich_transfer';
+        $sourceLabel = strcasecmp($transactionType, 'Withdrawal') === 0
+            ? 'eZwich withdrawal'
+            : 'eZwich transfer';
+        require_once dirname(__DIR__, 2) . '/vaults/helpers/momopay.php';
+        $creatorId = (int)($transaction->created_by ?? 0);
+        $isCredit = ezwich_status_is_approved((string)($transaction->transaction_status ?? ''))
+            && (int)($transaction->disabled ?? 0) === 0
+            && (int)($transaction->deleted ?? 0) === 0;
+        $sourceId = (int)($transaction->id ?? 0);
+        if ($sourceId <= 0) {
+            throw new \InvalidArgumentException('A saved eZwich transaction is required for a Momopay credit.');
+        }
+        if ($isCredit) {
+            $branchId = \Vaults\Momopay\branchIdForUser($creatorId);
+            if ($branchId <= 0) {
+                throw new \RuntimeException('The eZwich transaction creator is not assigned to a branch.');
+            }
+        } else {
+            $db = new \Core\Database;
+            $existingRows = $db->query(
+                "SELECT branch_id FROM momopay_movements
+                 WHERE source_type = :source_type AND source_id = :source_id
+                 LIMIT 1",
+                ['source_type' => $sourceType, 'source_id' => $sourceId]
+            ) ?: [];
+            if ($db->has_error) {
+                throw new \RuntimeException('Unable to check the existing Momopay e-Vault credit: ' . $db->error);
+            }
+            if (!$existingRows) {
+                return;
+            }
+            $branchId = (int)$existingRows[0]->branch_id;
+        }
+        \Vaults\Momopay\recordSourceAmount(
+            $branchId,
+            $sourceType,
+            $sourceId,
+            $isCredit ? (float)($transaction->amount ?? 0) : 0.0,
+            max(1, $actorUserId),
+            $sourceLabel . ' ' . trim((string)($transaction->transaction_id ?? $transaction->id ?? ''))
+        );
+    }
+}
+
 if (!function_exists('ezwich_table_exists')) {
     function ezwich_table_exists(string $tableName): bool
     {

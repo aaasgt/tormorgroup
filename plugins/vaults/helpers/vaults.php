@@ -308,7 +308,11 @@ function attentionCount(int $userId): int
         throw new \RuntimeException('Unable to load Vault transaction activity requiring attention: ' . $db->error);
     }
 
-    return (int)($rows[0]->c ?? 0) + reconciliationAttentionCount($userId);
+    $momopayCount = function_exists(__NAMESPACE__ . '\\Momopay\\attentionCount')
+        ? \Vaults\Momopay\attentionCount($userId)
+        : 0;
+
+    return (int)($rows[0]->c ?? 0) + reconciliationAttentionCount($userId) + $momopayCount;
 }
 
 function attentionCountForVault(int $userId, int $vaultId): int

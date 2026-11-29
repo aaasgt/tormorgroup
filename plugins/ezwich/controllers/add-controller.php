@@ -197,6 +197,15 @@
 				error_log('EZWICH CHARGE COMMISSION INSERT FAILED for transaction ' . (int)$postdata['id']);
 			}
 
+			try {
+				ezwich_sync_momopay_vault_credit((object)$insertData, (int)$user_id);
+			} catch (\Throwable $e) {
+				error_log('EZWICH MOMOPAY VAULT CREDIT FAILED for transaction ' . (int)$postdata['id'] . ': ' . $e->getMessage());
+				message_fail('The eZwich transaction was saved, but its Momopay e-Vault credit failed. Contact a manager before recording it again.');
+				redirect($admin_route . '/' . $plugin_route);
+				return;
+			}
+
 	        if ($currencyArray) {
 	            foreach ($currencyArray as $currency) {
 	                $denosPost = [

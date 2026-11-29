@@ -3087,14 +3087,26 @@
           $whatsappReady = (int)($whatsappStatus['ready'] ?? 0);
           $whatsappFailed = (int)($whatsappStatus['failed'] ?? 0);
           $whatsappSkipped = (int)($whatsappStatus['skipped'] ?? 0);
+          $whatsappRecipientLabel = trim((string)($whatsappStatus['recipient_label'] ?? 'assigned user'));
+          if ($whatsappRecipientLabel === '') {
+            $whatsappRecipientLabel = 'assigned user';
+          }
           $whatsappReasons = is_array($whatsappStatus['reasons'] ?? null) ? $whatsappStatus['reasons'] : [];
           $whatsappLinks = is_array($whatsappStatus['links'] ?? null) ? $whatsappStatus['links'] : [];
-          $whatsappMessage = $whatsappReady > 0
-            ? 'WhatsApp message ready for the assigned user. Open the link and press Send.'
-            : 'No WhatsApp message could be prepared.';
-          if ($whatsappFailed > 0 || $whatsappSkipped > 0) {
-            $whatsappMessage .= ' ' . implode(' ', $whatsappReasons);
+          $whatsappMessage = [];
+          if ($whatsappSent > 0) {
+            $whatsappMessage[] = 'WhatsApp notification sent to ' . $whatsappRecipientLabel . '.';
           }
+          if ($whatsappReady > 0) {
+            $whatsappMessage[] = 'A message is ready for ' . $whatsappRecipientLabel . '. Open the link and press Send.';
+          }
+          if (!$whatsappMessage) {
+            $whatsappMessage[] = 'No WhatsApp message could be delivered or prepared.';
+          }
+          if ($whatsappFailed > 0 || $whatsappSkipped > 0) {
+            $whatsappMessage[] = implode(' ', $whatsappReasons);
+          }
+          $whatsappMessage = implode(' ', $whatsappMessage);
         ?>
         <?php if(!empty($successMsg)): ?>
           <div id="js-message-success" class="d-none"><?=esc($successMsg)?></div>
@@ -3122,7 +3134,7 @@
           <div id="js-message-fail" class="d-none"><?=esc($failMsg)?></div>
         <?php endif; ?>
 
-        <?php if(!empty($successMsg) || !empty($failMsg) || $whatsappReady > 0 || $whatsappFailed > 0 || $whatsappSkipped > 0): ?>
+        <?php if(!empty($successMsg) || !empty($failMsg) || $whatsappReady > 0 || $whatsappSent > 0 || $whatsappFailed > 0 || $whatsappSkipped > 0): ?>
           <script>
             document.addEventListener('DOMContentLoaded', function(){
               var success = document.getElementById('js-message-success');
@@ -3153,19 +3165,19 @@
               }
               showMessage('success', 'Success', successText);
               showMessage('error', 'Error', failureText);
-              if (whatsappReady > 0 || whatsappFailed > 0 || whatsappSkipped > 0) {
-                if (whatsappReady > 0 && window.Swal && typeof window.Swal.fire === 'function') {
+              if (whatsappReady > 0 || whatsappSent > 0 || whatsappFailed > 0 || whatsappSkipped > 0) {
+                if (window.Swal && typeof window.Swal.fire === 'function') {
                   var linksHtml = whatsappLinks.map(function(item, index){
                     return '<a class="btn btn-success btn-sm m-1" target="_blank" rel="noopener" href="' + item.url + '">Open WhatsApp</a>';
                   }).join('');
                   var theme = typeof window.basicAdminSwalTheme === 'function' ? window.basicAdminSwalTheme() : {};
                   window.Swal.fire(Object.assign({
-                    icon: 'info',
-                    title: 'WhatsApp message ready',
+                    icon: whatsappReady > 0 ? 'info' : (whatsappSent > 0 && whatsappFailed === 0 && whatsappSkipped === 0 ? 'success' : 'warning'),
+                    title: whatsappReady > 0 ? 'WhatsApp message ready' : (whatsappSent > 0 && whatsappFailed === 0 && whatsappSkipped === 0 ? 'WhatsApp notification sent' : 'WhatsApp notification'),
                     html: '<p>' + escapeWhatsappHtml(whatsappText) + '</p><div>' + linksHtml + '</div>'
                   }, theme));
                 } else {
-                  showMessage(whatsappFailed > 0 ? 'error' : 'warning', 'WhatsApp notification', whatsappText);
+                  showMessage(whatsappFailed > 0 ? 'error' : (whatsappSent > 0 ? 'success' : 'warning'), 'WhatsApp notification', whatsappText);
                 }
               }
             });

@@ -151,17 +151,60 @@ $approvedUpdate = [
 	'updated_by' => $user_id,
 	'date_updated' => $now,
 ];
-$commission->update((int)$row->id, $approvedUpdate);
-foreach ($children as $child) {
-	$childId = (int)($child->id ?? 0);
-	if ($childId > 0) {
-		$commission->update($childId, $approvedUpdate);
+try {
+	require_once __DIR__ . '/../../vaults/helpers/momopay.php';
+	\Vaults\Momopay\ensureSchema();
+	if (!$commReviewDb->beginTransaction()) {
+		throw new \RuntimeException('Unable to start the commission approval transaction.');
 	}
+	$commission->update((int)$row->id, $approvedUpdate);
+	if ($commission->has_error) {
+		throw new \RuntimeException('Unable to update the commission approval status: ' . $commission->error);
+	}
+	foreach ($children as $child) {
+		$childId = (int)($child->id ?? 0);
+		if ($childId > 0) {
+			$commission->update($childId, $approvedUpdate);
+			if ($commission->has_error) {
+				throw new \RuntimeException('Unable to update commission item ' . $childId . ': ' . $commission->error);
+			}
+		}
+	}
+	foreach ($children as $child) {
+		$childId = (int)($child->id ?? 0);
+		$amountValue = round((float)($child->amount ?? 0), 2);
+		if ($childId <= 0 || $amountValue <= 0) {
+			continue;
+		}
+		$branchId = \Vaults\Momopay\branchIdForUser($createdById);
+		if ($branchId <= 0) {
+			throw new \RuntimeException('The commission creator is not assigned to a branch.');
+		}
+		$commissionType = trim((string)($child->commission_type ?? $row->commission_type ?? 'Commission'));
+		\Vaults\Momopay\recordSourceAmount(
+			$branchId,
+			'commission',
+			$childId,
+			$amountValue,
+			$user_id,
+			'Approved commission · ' . $commissionType . ' · #' . $childId
+		);
+	}
+	if (function_exists('momoremit_finalize_pending_commission_review')
+		&& !momoremit_finalize_pending_commission_review($row, $user_id, true)) {
+		throw new \RuntimeException('The Momoremit staging record could not be finalized.');
+	}
+	if (!$commReviewDb->commit()) {
+		throw new \RuntimeException('Unable to commit the commission approval and Momopay e-Vault credit.');
+	}
+} catch (\Throwable $e) {
+	if ($commReviewDb->inTransaction()) {
+		$commReviewDb->rollBack();
+	}
+	error_log('[backoffice] Momopay commission credit failed for commission ' . (int)$row->id . ': ' . $e->getMessage());
+	set_value('errors', ['review_action' => 'Commission approval and Momopay e-Vault credit failed; the commission remains pending so you can retry. ' . $e->getMessage()]);
+	return;
 }
-	if (function_exists('momoremit_finalize_pending_commission_review') && !momoremit_finalize_pending_commission_review($row, $user_id, true)) {
-		set_value('errors', ['review_action' => 'Commission was approved, but the Momoremit staging record could not be finalized.']);
-		return;
-	}
 
 $log = new \BackOffices\Log;
 $log->insert([

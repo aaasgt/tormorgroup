@@ -66,6 +66,9 @@ foreach (['GHS' => 'ghs_opening_json', 'CFA' => 'cfa_opening_json'] as $currency
 $operationsUrl = ROOT . '/' . $admin_route . '/' . $plugin_route . '/operations';
 $baseUrl = ROOT . '/' . $admin_route . '/' . $plugin_route;
 $vaultPageUrl = $isEmbeddedView ? ROOT . '/admin/back_office/list' : ($isOperationsView ? $operationsUrl : $baseUrl);
+$momopayPageUrl = $isEmbeddedView
+    ? ROOT . '/admin/back_office/list?vault_section=momopay#vaults'
+    : ($isOperationsView ? $operationsUrl : $baseUrl) . '?tab=momopay';
 $formatVaultDate = static function ($date): string {
     $timestamp = strtotime((string)$date);
     return $timestamp === false ? '—' : date('jS F, Y H:i', $timestamp);
@@ -1154,6 +1157,14 @@ $renderEditDenominationTable = static function (array $lines, string $set, strin
             <?php endif; ?>
         </div>
     </div>
+    <nav class="nav nav-pills mb-3" aria-label="Vault type">
+        <a class="nav-link active" aria-current="page" href="<?= esc($vaultPageUrl) ?><?= $isEmbeddedView ? '#vaults' : '' ?>">
+            <i class="fa fa-building-columns me-1" aria-hidden="true"></i> Cash vaults
+        </a>
+        <a class="nav-link" href="<?= esc($momopayPageUrl) ?>">
+            <i class="fa fa-mobile-screen-button me-1" aria-hidden="true"></i> Momopay e-Vault
+        </a>
+    </nav>
 
     <?php if (!empty($errors['action'])): ?>
     <div class="alert alert-danger"><?= esc((string)$errors['action']) ?></div>

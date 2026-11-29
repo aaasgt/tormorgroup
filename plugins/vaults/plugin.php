@@ -6,9 +6,11 @@ set_value([
 ]);
 
 require_once __DIR__ . '/helpers/vaults.php';
+require_once __DIR__ . '/helpers/momopay.php';
 require_once __DIR__ . '/../backoffice/helpers/cashdrawer-bridge.php';
 require_once __DIR__ . '/../backoffice/helpers/whatsapp-notifications.php';
 \Vaults\ensureSchema();
+\Vaults\Momopay\ensureSchema();
 
 add_filter('permissions', static function (array $permissions): array {
     $permissions[] = 'view_vaults';
@@ -45,6 +47,19 @@ add_filter('basic-admin_before_admin_links', static function (array $links): arr
 add_action('controller', static function (): void {
     $request = new \Core\Request;
     $postdata = $request->posted() ? $request->post() : [];
+    $momopayActions = [
+        'setup_vault', 'create_branch_vault', 'initiate_transfer', 'edit_transfer', 'cancel_transfer', 'first_party_submit',
+        'recipient_review', 'submit_reconciliation', 'review_reconciliation', 'close_reconciliation',
+    ];
+    if ($request->posted()
+        && (string)($postdata['momopay_evault'] ?? '') === '1'
+        && in_array((string)($postdata['action'] ?? ''), $momopayActions, true)) {
+        require __DIR__ . '/controllers/momopay-controller.php';
+        return;
+    }
+    if (URL(1) === 'vaults' && URL(2) === 'momopay') {
+        return;
+    }
     $backofficeVaultAction = URL(1) === 'back_office'
         && in_array((string)($postdata['action'] ?? ''), [
             'create_vault', 'admin_cash_in', 'update_limits', 'edit_vault', 'submit_transaction', 'first_party_action',
@@ -72,6 +87,13 @@ function vaults_render_page(bool $isOperationsView = false, bool $isEmbeddedView
     $userId = (int)($session->id ?? 0);
     if ($userId <= 0) {
         \render_app_error_screen(401, 'Sign in to access Vaults', 'Your session may have expired. Sign in again to continue.', ROOT . '/login', 'Go to login');
+        return;
+    }
+
+    $isMomopayTab = (string)($_GET['tab'] ?? '') === 'momopay'
+        || ((string)(URL(1) ?? '') === 'vaults' && (string)(URL(2) ?? '') === 'momopay');
+    if ($isMomopayTab) {
+        vaults_render_momopay_page($isEmbeddedView, $isOperationsView);
         return;
     }
 
@@ -503,8 +525,102 @@ function vaults_render_page(bool $isOperationsView = false, bool $isEmbeddedView
     }
 }
 
+function vaults_render_momopay_page(bool $isEmbeddedView = false, bool $isOperationsView = false): void
+{
+    $session = \get_session();
+    $userId = (int)($session->id ?? 0);
+    if ($userId <= 0) {
+        \render_app_error_screen(401, 'Sign in to access Momopay e-Vault', 'Your session may have expired. Sign in again to continue.', ROOT . '/login', 'Go to login');
+        return;
+    }
+    try {
+        $momopayManagementHome = $isOperationsView && \Vaults\canManage() && (int)($_GET['branch_id'] ?? 0) <= 0;
+        $momopayBranches = $momopayManagementHome ? \Vaults\Momopay\branchVaultRows() : [];
+        $momopayBranchId = \Vaults\Momopay\branchIdForUser($userId);
+        $momopayTargetBranchId = $momopayBranchId;
+        if ($isOperationsView && \Vaults\canManage() && (int)($_GET['branch_id'] ?? 0) > 0) {
+            $momopayTargetBranchId = (int)$_GET['branch_id'];
+            $branchRow = null;
+            foreach (\Vaults\Momopay\branchVaultRows() as $candidateBranch) {
+                if ((int)$candidateBranch->branch_id === $momopayTargetBranchId) {
+                    $branchRow = $candidateBranch;
+                    break;
+                }
+            }
+            if (!$branchRow || empty($branchRow->vault_id) || !(int)$branchRow->vault_active) {
+                \render_app_error_screen(404, 'Branch e-Vault not found', 'Create an e-Vault for this branch from the Momopay e-Vaults list before opening it.', ROOT . '/admin/vaults/operations?tab=momopay', 'Back to branch e-Vaults');
+                return;
+            }
+            $momopayBranchId = $momopayTargetBranchId;
+        }
+        if (!$momopayManagementHome && $momopayBranchId <= 0) {
+            \render_app_error_screen(403, 'Branch assignment required', 'Momopay e-Vault is available to staff assigned to a branch. Ask an administrator to update your profile.', ROOT . '/admin', 'Return to dashboard');
+            return;
+        }
+        $momopaySummary = $momopayManagementHome ? null : \Vaults\Momopay\branchSummary($momopayBranchId);
+        $momopayVault = $momopaySummary['vault'] ?? null;
+        $momopayBranchName = (string)($momopayVault->branch_name ?? '');
+        $momopayStaff = [];
+        $momopayTransferStaff = [];
+        $momopayMtnAccounts = [];
+        $momopayHigherRoles = [];
+        $momopayTransfers = [];
+        $momopayReconciliations = [];
+        $momopayMovements = [];
+        if ($momopayManagementHome) {
+            $momopayBranchName = 'Branch e-Vault directory';
+        } elseif ($momopayVault) {
+            $momopayTransferStaff = array_values(array_filter(
+                \Vaults\Momopay\branchStaffWithTodayCashdrawer($momopayBranchId),
+                static function ($staff): bool {
+                    return !\Vaults\userHasHigherRole((int)$staff->id);
+                }
+            ));
+            $momopayStaff = array_values(array_filter(
+                \Vaults\Momopay\branchStaff($momopayBranchId),
+                static function ($staff): bool {
+                    return !\Vaults\userHasHigherRole((int)$staff->id);
+                }
+            ));
+            $momopayMtnAccounts = array_values(array_filter(
+                \Vaults\Momopay\staffMtnAccountsWithTodayCashdrawer($momopayBranchId),
+                static function ($account): bool {
+                    return !\Vaults\userHasHigherRole((int)$account->user_id);
+                }
+            ));
+            $momopayHigherRoles = \Vaults\Momopay\higherRoleUsers($momopayBranchId);
+            $momopayTransfers = \Vaults\Momopay\transferRows($momopayBranchId);
+            $momopayReconciliations = \Vaults\Momopay\reconciliationRows($momopayBranchId);
+            $momopayMovements = \Vaults\Momopay\movementRows((int)$momopayVault->id);
+        } else {
+            $branchDb = new \Core\Database;
+            $branchRows = $branchDb->query('SELECT name FROM branches WHERE id = :id LIMIT 1', ['id' => $momopayBranchId]) ?: [];
+            $momopayBranchName = (string)($branchRows[0]->name ?? 'Your branch');
+        }
+        $momopayBackUrl = $isEmbeddedView
+            ? ROOT . '/admin/back_office/list#vaults'
+            : ROOT . '/admin/vaults' . ($isOperationsView ? '/operations' : '');
+        $momopayBranchListUrl = ROOT . '/admin/vaults/operations?tab=momopay';
+        $momopayTargetBranchId = $momopayManagementHome ? 0 : $momopayBranchId;
+        $momopayIsOperationsView = $isOperationsView;
+        $momopayCurrentUrl = $isEmbeddedView
+            ? ROOT . '/admin/back_office/list?vault_section=momopay#vaults'
+            : ROOT . '/admin/vaults' . ($isOperationsView ? '/operations' : '') . '?tab=momopay';
+        $momopayIsEmbedded = $isEmbeddedView;
+        $pageTitle = 'Momopay e-Vault';
+        require __DIR__ . '/views/momopay.php';
+    } catch (\Throwable $e) {
+        error_log('[vaults] Momopay page load failed: ' . $e->getMessage());
+        \render_app_error_screen(500, 'Momopay e-Vault unavailable', 'The branch e-Vault could not be loaded. Please try again or contact an administrator.', ROOT . '/admin', 'Return to dashboard');
+    }
+}
+
 function vaults_render_backoffice_tab(): void
 {
+    if ((string)($_GET['vault_section'] ?? '') === 'momopay') {
+        vaults_render_momopay_page(true, false);
+        return;
+    }
     vaults_render_page(false, true);
 }
 
