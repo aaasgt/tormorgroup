@@ -17,6 +17,10 @@ class Sims_other_services extends Migration
 		$this->addColumn('current_limit DECIMAL(12,2) null');
 		$this->addColumn('target_limit DECIMAL(12,2) null');
 		$this->addColumn('service_fee DECIMAL(12,2) NOT NULL DEFAULT 0.00');
+		$this->addColumn('cash_received_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00');
+		$this->addColumn('collected_denominations LONGTEXT null');
+		$this->addColumn('change_required DECIMAL(12,2) NOT NULL DEFAULT 0.00');
+		$this->addColumn('change_denominations LONGTEXT null');
 		$this->addColumn('status varchar(20) NOT NULL DEFAULT \'pending\'');
 		$this->addColumn('proof_image varchar(1024) null');
 		$this->addColumn('created_by int unsigned null');

@@ -808,9 +808,23 @@ ob_start();
                     $movementStatus = (string)($movement['trans_status'] ?? 'Movement');
                     $movementMeta = $movement['meta'] ?? [];
                     $movementDetail = $movement['transaction_detail'] ?? [];
+                    $movementStatusLabel = $movementStatus;
+                    if (strcasecmp($movementStatusLabel, 'Other Service Fee Received') === 0) {
+                        $movementStatusLabel = 'Fee Received';
+                    } elseif (strcasecmp($movementStatusLabel, 'Other Service Change Returned') === 0) {
+                        $movementStatusLabel = 'Change Returned';
+                    } elseif (($movementDetail['table'] ?? '') === 'sims_other_services' && strcasecmp($movementStatusLabel, 'Approved') === 0) {
+                        $movementStatusLabel = 'Fee Received';
+                    } elseif (($movementDetail['table'] ?? '') === 'sims_other_services' && strcasecmp($movementStatusLabel, 'Change') === 0) {
+                        $movementStatusLabel = 'Change Returned';
+                    }
                     $movementType = 'Movement';
                     if (stripos($movementStatus, 'opening') !== false || empty($movement['trans_id'])) {
                         $movementType = 'Opening Snapshot';
+                    } elseif (($movementDetail['table'] ?? '') === 'sims_other_services') {
+                        $movementType = strcasecmp($movementStatus, 'Other Service Change Returned') === 0 || strcasecmp($movementStatus, 'Change') === 0
+                            ? 'SIM Other Service Change'
+                            : 'SIM Other Service Fee';
                     } elseif (!empty($movementMeta['has_ghs']) && !empty($movementMeta['has_cfa'])) {
                         $movementType = 'FX Exchange';
                     } elseif ((float)($movementMeta['net_ghs'] ?? 0) > 0 || (float)($movementMeta['net_cfa'] ?? 0) > 0) {
@@ -842,7 +856,7 @@ ob_start();
                         <?php if (!empty($movementLines)): ?>
                             <?php foreach ($movementLines as $line): ?>
                                 <tr>
-                                    <td><?= htmlspecialchars($movementStatus . ($actorName !== '' ? ' · ' . $actorName : '')) ?></td>
+                                    <td><?= htmlspecialchars($movementStatusLabel . ($actorName !== '' ? ' · ' . $actorName : '')) ?></td>
                                     <td><?= htmlspecialchars((string)($line['currency'] ?? 'GHS')) ?></td>
                                     <td><?= number_format((float)($line['denomination'] ?? 0), (($line['currency'] ?? 'GHS') === 'CFA' ? 0 : 2)) ?> × <?= (int)($line['count'] ?? 0) ?></td>
                                     <td><?= htmlspecialchars((string)($line['currency'] ?? 'GHS')) ?> <?= number_format((float)($line['volume'] ?? 0), 2) ?></td>
@@ -869,7 +883,13 @@ ob_start();
                                 <?php foreach (['type' => 'Type', 'network' => 'Network', 'phone' => 'Phone', 'reference' => 'Reference', 'status' => 'Status'] as $detailKey => $detailLabel): ?>
                                     <?php if (!empty($movementDetail[$detailKey])): ?> · <?= htmlspecialchars($detailLabel . ': ' . (string)$movementDetail[$detailKey]) ?><?php endif; ?>
                                 <?php endforeach; ?>
+                                <?php if (array_key_exists('amount', $movementDetail) && $movementDetail['amount'] !== null): ?>
+                                    · <?= ($movementDetail['table'] ?? '') === 'sims_other_services' ? 'Service fee' : 'Amount' ?>: <?= htmlspecialchars((string)($movementDetail['currency'] ?? 'GHS')) ?> <?= number_format((float)$movementDetail['amount'], 2) ?>
+                                <?php endif; ?>
                             </td></tr>
+                            <?php if (($movementDetail['table'] ?? '') === 'sims_other_services' && !empty($movementDetail['summary']) && is_array($movementDetail['summary'])): ?>
+                                <tr><td colspan="4"><?= htmlspecialchars(implode(' · ', array_slice($movementDetail['summary'], 0, 3))) ?></td></tr>
+                            <?php endif; ?>
                         <?php endif; ?>
                     </tbody>
                 </table>

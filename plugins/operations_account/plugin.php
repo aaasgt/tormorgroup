@@ -1056,10 +1056,58 @@ if(!function_exists('operations_account_pretty_table_label')){
 }
 
 if(!function_exists('operations_account_find_transaction_detail')){
-	function operations_account_find_transaction_detail(\Core\Database $db, int $transId, string $sourceStatus = ''): ?array
+	function operations_account_find_transaction_detail(\Core\Database $db, int $transId, string $sourceStatus = '', ?string $sourceDate = null, int $sourceCreatedBy = 0): ?array
 	{
 		if($transId <= 0){
 			return null;
+		}
+
+		$statusKey = strtolower(trim($sourceStatus));
+		$otherServiceStatuses = ['other service fee received', 'other service change returned'];
+		$legacyOtherServiceStatuses = ['approved', 'change'];
+		$isOtherServiceMovement = in_array($statusKey, $otherServiceStatuses, true)
+			|| (in_array($statusKey, $legacyOtherServiceStatuses, true) && trim((string)$sourceDate) !== '' && $sourceCreatedBy > 0);
+		if($isOtherServiceMovement && $db->table_exists(['sims_other_services'])){
+			$where = 'id = :id';
+			$params = ['id' => $transId];
+			if(trim((string)$sourceDate) !== ''){
+				$where .= ' AND date_created = :date_created';
+				$params['date_created'] = $sourceDate;
+			}
+			if($sourceCreatedBy > 0){
+				$where .= ' AND created_by = :created_by';
+				$params['created_by'] = $sourceCreatedBy;
+			}
+			$rows = $db->query(
+				"SELECT * FROM sims_other_services WHERE {$where} LIMIT 1",
+				$params
+			) ?: [];
+			if(!empty($rows)){
+				$row = $rows[0];
+				$serviceType = (string)($row->service_type ?? 'Other Service');
+				$network = (string)($row->network ?? '');
+				$fee = (float)($row->service_fee ?? 0);
+				$cashReceived = (float)($row->cash_received_amount ?? 0);
+				$changeReturned = (float)($row->change_required ?? 0);
+				return [
+					'table' => 'sims_other_services',
+					'label' => 'SIM Other Service Request',
+					'id' => (int)($row->id ?? $transId),
+					'lookup_id' => $transId,
+					'status' => (string)($row->status ?? ''),
+					'date_created' => (string)($row->date_created ?? ''),
+					'amount' => $fee,
+					'currency' => 'GHS',
+					'type' => $serviceType,
+					'network' => $network,
+					'phone' => (string)($row->customer_number ?? ''),
+					'reference' => '',
+					'summary' => [
+						'Cash received: GHS ' . number_format($cashReceived, 2),
+						'Change returned: GHS ' . number_format($changeReturned, 2),
+					],
+				];
+			}
 		}
 
 		if(stripos(trim($sourceStatus), 'vault:') === 0 && $db->table_exists(['vault_transactions'])){
@@ -1316,22 +1364,24 @@ if(!function_exists('operations_account_enrich_deno_history')){
 				continue;
 			}
 			$sourceStatus = trim((string)($tx['trans_status'] ?? ''));
-			$cacheKey = $transId . '|' . strtolower($sourceStatus);
+			$sourceDate = trim((string)($tx['date_created'] ?? ''));
+			$sourceCreatedBy = (int)($tx['created_by'] ?? 0);
+			$cacheKey = $transId . '|' . strtolower($sourceStatus) . '|' . $sourceDate . '|' . $sourceCreatedBy;
 			if(!array_key_exists($cacheKey, $cache)){
-				$cache[$cacheKey] = operations_account_find_transaction_detail($db, $transId, $sourceStatus);
+				$cache[$cacheKey] = operations_account_find_transaction_detail($db, $transId, $sourceStatus, $sourceDate, $sourceCreatedBy);
 			}
 			$detail = $cache[$cacheKey];
 			if(empty($detail)){
 				$status = trim((string)($tx['trans_status'] ?? ''));
 				$sourceTables = is_array($tx['source_tables'] ?? null) ? $tx['source_tables'] : [];
 				$isInternalMovement = stripos($status, 'vault:') === 0
-					|| ($status !== '' && in_array(strtolower($status), ['exchange','change','complete','completed','sent','approved','pending','draft','reversed'], true));
+					|| ($status !== '' && in_array(strtolower($status), ['exchange','change','complete','completed','sent','approved','pending','draft','reversed','other service fee received','other service change returned'], true));
 				if($isInternalMovement){
 					$detail = [
 						'table' => implode(',', $sourceTables),
 						'label' => stripos($status, 'vault:') === 0
 							? 'Vault Transaction'
-							: (in_array(strtolower($status), ['exchange','change'], true)
+							: (in_array(strtolower($status), ['exchange','change','other service fee received','other service change returned'], true)
 							? 'Internal Denomination ' . ucfirst(strtolower($status))
 							: 'Cashdrawer Denomination Movement'),
 						'id' => $transId,
@@ -1372,8 +1422,10 @@ if(!function_exists('operations_account_collect_deno_history')){
 			$ghsRows = [];
 			$cfaRows = [];
 			if($dbHist->table_exists(['drawer_denos'])){
+				$denoColumns = operations_account_db_table_columns($dbHist, 'drawer_denos');
+				$createdBySelect = in_array('created_by', $denoColumns, true) ? ', created_by' : ', NULL AS created_by';
 				$ghsRows = $dbHist->query(
-					"SELECT 'drawer_denos' AS source_table, trans_id, date_created, 'GHS' AS currency, denomination, count, volume, trans_status
+					"SELECT 'drawer_denos' AS source_table, trans_id, date_created, 'GHS' AS currency, denomination, count, volume, trans_status{$createdBySelect}
 					   FROM drawer_denos
 					   WHERE drawer_id = :drawer_id AND user_id = :user_id
 					   ORDER BY date_created DESC, trans_id DESC, denomination DESC",
@@ -1381,7 +1433,7 @@ if(!function_exists('operations_account_collect_deno_history')){
 				);
 				if(empty($ghsRows)){
 					$ghsRows = $dbHist->query(
-						"SELECT 'drawer_denos' AS source_table, trans_id, date_created, 'GHS' AS currency, denomination, count, volume, trans_status
+						"SELECT 'drawer_denos' AS source_table, trans_id, date_created, 'GHS' AS currency, denomination, count, volume, trans_status{$createdBySelect}
 						   FROM drawer_denos
 						   WHERE drawer_id = :drawer_id
 						   ORDER BY date_created DESC, trans_id DESC, denomination DESC",
@@ -1390,8 +1442,10 @@ if(!function_exists('operations_account_collect_deno_history')){
 				}
 			}
 			if($dbHist->table_exists(['drawer_fx_denos'])){
+				$fxColumns = operations_account_db_table_columns($dbHist, 'drawer_fx_denos');
+				$fxCreatedBySelect = in_array('created_by', $fxColumns, true) ? ', created_by' : ', NULL AS created_by';
 				$cfaRows = $dbHist->query(
-					"SELECT 'drawer_fx_denos' AS source_table, trans_id, date_created, 'CFA' AS currency, denomination, count, volume, trans_status
+					"SELECT 'drawer_fx_denos' AS source_table, trans_id, date_created, 'CFA' AS currency, denomination, count, volume, trans_status{$fxCreatedBySelect}
 					   FROM drawer_fx_denos
 					   WHERE drawer_id = :drawer_id AND user_id = :user_id
 					   ORDER BY date_created DESC, trans_id DESC, denomination DESC",
@@ -1399,7 +1453,7 @@ if(!function_exists('operations_account_collect_deno_history')){
 				);
 				if(empty($cfaRows)){
 					$cfaRows = $dbHist->query(
-						"SELECT 'drawer_fx_denos' AS source_table, trans_id, date_created, 'CFA' AS currency, denomination, count, volume, trans_status
+						"SELECT 'drawer_fx_denos' AS source_table, trans_id, date_created, 'CFA' AS currency, denomination, count, volume, trans_status{$fxCreatedBySelect}
 						   FROM drawer_fx_denos
 						   WHERE drawer_id = :drawer_id
 						   ORDER BY date_created DESC, trans_id DESC, denomination DESC",
@@ -1420,6 +1474,7 @@ if(!function_exists('operations_account_collect_deno_history')){
 					$denoHistory[$keyId] = [
 						'trans_id' => $rawTransId > 0 ? $rawTransId : null,
 						'date_created' => $hRow->date_created ?? null,
+						'created_by' => (int)($hRow->created_by ?? 0),
 						'trans_status' => $rawStatus,
 						'source_tables' => [],
 						'lines' => [],

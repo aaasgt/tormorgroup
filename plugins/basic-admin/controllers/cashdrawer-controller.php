@@ -1635,7 +1635,8 @@ try {
                 $ddHasUserId = !empty($ddCols['user_id']);
 
                 $ddSelect = "SELECT " . ($ddHasTransId ? "d.trans_id" : "0 AS trans_id") . ", d.date_created, 'GHS' AS currency, d.denomination, d.count, d.volume, " . ($ddHasTransStatus ? "d.trans_status" : "NULL AS trans_status") . ",
-                            " . ($ddHasCreatedBy ? "TRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, '')))" : "''") . " AS actor_name
+                            " . ($ddHasCreatedBy ? "TRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, '')))" : "''") . " AS actor_name,
+                            " . ($ddHasCreatedBy ? "d.created_by" : "NULL") . " AS created_by
                        FROM drawer_denos AS d
                        " . ($ddHasCreatedBy ? "LEFT JOIN users AS u ON u.id = d.created_by" : "") . "
                        WHERE ";
@@ -1688,7 +1689,8 @@ try {
                 $fxHasUserId = !empty($fxCols['user_id']);
 
                 $fxSelect = "SELECT " . ($fxHasTransId ? "f.trans_id" : "0 AS trans_id") . ", f.date_created, 'CFA' AS currency, f.denomination, f.count, f.volume, " . ($fxHasTransStatus ? "f.trans_status" : "NULL AS trans_status") . ",
-                            " . ($fxHasCreatedBy ? "TRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, '')))" : "''") . " AS actor_name
+                            " . ($fxHasCreatedBy ? "TRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, '')))" : "''") . " AS actor_name,
+                            " . ($fxHasCreatedBy ? "f.created_by" : "NULL") . " AS created_by
                        FROM drawer_fx_denos AS f
                        " . ($fxHasCreatedBy ? "LEFT JOIN users AS u ON u.id = f.created_by" : "") . "
                        WHERE ";
@@ -1734,6 +1736,7 @@ try {
                         'date_created' => $hRow->date_created ?? null,
 
                         'trans_status' => $hRow->trans_status ?? null,
+                        'created_by' => (int)($hRow->created_by ?? 0),
                         'actor_name' => trim((string)($hRow->actor_name ?? '')),
                         'source_tables' => [],
 
@@ -1815,11 +1818,70 @@ try {
                 }
                 unset($historyItem);
 
+                $deno_history = array_slice($deno_history, 0, 20);
+
                 if (function_exists('operations_account_enrich_deno_history')) {
                     $deno_history = operations_account_enrich_deno_history($deno_history);
                 }
 
-                $deno_history = array_slice($deno_history, 0, 20);
+                if ($histDb->table_exists(['sims_other_services'])) {
+                    foreach ($deno_history as &$historyItem) {
+                        $historyStatus = strtolower(trim((string)($historyItem['trans_status'] ?? '')));
+                        $isOtherServiceStatus = in_array($historyStatus, ['other service fee received', 'other service change returned'], true);
+                        $isLegacyStatus = in_array($historyStatus, ['approved', 'change'], true);
+                        $historyId = (int)($historyItem['trans_id'] ?? 0);
+                        $historyDate = trim((string)($historyItem['date_created'] ?? ''));
+                        $historyCreator = (int)($historyItem['created_by'] ?? 0);
+                        if ($historyId <= 0 || (!$isOtherServiceStatus && !$isLegacyStatus)) {
+                            continue;
+                        }
+                        if ($isLegacyStatus && ($historyDate === '' || $historyCreator <= 0)) {
+                            continue;
+                        }
+
+                        $serviceWhere = 'id = :id';
+                        $serviceParams = ['id' => $historyId];
+                        if ($historyDate !== '') {
+                            $serviceWhere .= ' AND date_created = :date_created';
+                            $serviceParams['date_created'] = $historyDate;
+                        }
+                        if ($historyCreator > 0) {
+                            $serviceWhere .= ' AND created_by = :created_by';
+                            $serviceParams['created_by'] = $historyCreator;
+                        }
+                        $serviceRows = $histDb->query(
+                            "SELECT * FROM sims_other_services WHERE {$serviceWhere} LIMIT 1",
+                            $serviceParams
+                        ) ?: [];
+                        if (empty($serviceRows)) {
+                            continue;
+                        }
+
+                        $serviceRow = $serviceRows[0];
+                        $fee = (float)($serviceRow->service_fee ?? 0);
+                        $cashReceived = (float)($serviceRow->cash_received_amount ?? 0);
+                        $changeReturned = (float)($serviceRow->change_required ?? 0);
+                        $historyItem['transaction_detail'] = [
+                            'table' => 'sims_other_services',
+                            'label' => 'SIM Other Service Request',
+                            'id' => (int)($serviceRow->id ?? $historyId),
+                            'lookup_id' => $historyId,
+                            'status' => (string)($serviceRow->status ?? ''),
+                            'date_created' => (string)($serviceRow->date_created ?? ''),
+                            'amount' => $fee,
+                            'currency' => 'GHS',
+                            'type' => (string)($serviceRow->service_type ?? 'Other Service'),
+                            'network' => (string)($serviceRow->network ?? ''),
+                            'phone' => (string)($serviceRow->customer_number ?? ''),
+                            'reference' => '',
+                            'summary' => [
+                                'Cash received: GHS ' . number_format($cashReceived, 2),
+                                'Change returned: GHS ' . number_format($changeReturned, 2),
+                            ],
+                        ];
+                    }
+                    unset($historyItem);
+                }
 
             }
 
@@ -2466,13 +2528,25 @@ try {
 
                 // Special label for denomination exchange movements
 
-                if (stripos((string)$status, 'vault:') === 0) {
+                if (($detail['table'] ?? '') === 'sims_other_services') {
+                    $typeLabel = strcasecmp($status, 'Other Service Change Returned') === 0 || strcasecmp($status, 'Change') === 0
+                        ? 'SIM Other Service Change'
+                        : 'SIM Other Service Fee';
+                } elseif (stripos((string)$status, 'vault:') === 0) {
 
                     $typeLabel = 'Vault Transaction';
 
                 } elseif (strcasecmp($status, 'Exchange') === 0) {
 
                     $typeLabel = 'Denomination Exchange';
+
+                } elseif (strcasecmp($status, 'Other Service Fee Received') === 0) {
+
+                    $typeLabel = 'SIM Other Service Fee';
+
+                } elseif (strcasecmp($status, 'Other Service Change Returned') === 0) {
+
+                    $typeLabel = 'SIM Other Service Change';
 
                 } elseif (stripos((string)$status, 'opening') !== false || empty($txId)) {
 
@@ -2543,6 +2617,20 @@ try {
 
                     $badgeClass = 'status-exchange';
 
+                } elseif (($detail['table'] ?? '') === 'sims_other_services') {
+
+                    $badgeClass = strcasecmp($status, 'Change') === 0 || strcasecmp($status, 'Other Service Change Returned') === 0
+                        ? 'status-exchange'
+                        : 'status-pending';
+
+                } elseif (strcasecmp($status, 'Other Service Fee Received') === 0) {
+
+                    $badgeClass = 'status-pending';
+
+                } elseif (strcasecmp($status, 'Other Service Change Returned') === 0) {
+
+                    $badgeClass = 'status-exchange';
+
                 } else {
 
                     $displayStatus = preg_replace('/^vault:\s*/i', '', (string)$status);
@@ -2551,6 +2639,15 @@ try {
                 }
 
                 $displayStatus = preg_replace('/^vault:\s*/i', '', (string)$status);
+                if (strcasecmp($displayStatus, 'Other Service Fee Received') === 0) {
+                    $displayStatus = 'Fee Received';
+                } elseif (strcasecmp($displayStatus, 'Other Service Change Returned') === 0) {
+                    $displayStatus = 'Change Returned';
+                } elseif (($detail['table'] ?? '') === 'sims_other_services' && strcasecmp($displayStatus, 'Approved') === 0) {
+                    $displayStatus = 'Fee Received';
+                } elseif (($detail['table'] ?? '') === 'sims_other_services' && strcasecmp($displayStatus, 'Change') === 0) {
+                    $displayStatus = 'Change Returned';
+                }
                 $html .= "<span class='transaction-status {$badgeClass}'>" . esc($displayStatus) . "</span>";
 
                 $html .= "<span style='font-size:12px; color:var(--text-secondary);'>" . esc($dateCreated) . "<br><strong>" . esc($typeLabel) . "</strong></span>";

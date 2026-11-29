@@ -897,16 +897,34 @@ add_action('basic-admin_main_content',function(){
 		if(URL(2) === 'other-services'){
 			$db = new \Core\Database;
 			$session = get_session();
+			$isOtherServicesAjax = (($_GET['ajax'] ?? '') === 'other_services');
 			$canAccessOtherServices = user_can('view_sim') || user_can('add_sim') || user_can('edit_sim');
 			$canViewAllOtherServices = sims_user_can_view_all($session) || user_can('edit_sim');
 			if(!$canAccessOtherServices){
+				if($isOtherServicesAjax) sims_json_response(['success' => false, 'message' => 'You do not have permission to view SIM service requests.'], 403);
 				require plugin_path('views/admin/other-services-list.php');
 				return;
 			}
 			if(!sims_ensure_other_services_schema()){
+				if($isOtherServicesAjax) sims_json_response(['success' => false, 'message' => 'Other-service requests are unavailable right now.'], 500);
 				$serviceSchemaError = true;
 				require plugin_path('views/admin/other-services-list.php');
 				return;
+			}
+
+			if($isOtherServicesAjax){
+				$serviceData = sims_other_services_list_data($db, $canViewAllOtherServices, (int)($session->id ?? 0), $_GET);
+				if($db->has_error){
+					error_log('[sims] Other-service AJAX list query failed: ' . ($db->error ?: 'database query failed'));
+					sims_json_response(['success' => false, 'message' => 'Unable to refresh service requests. Please try again.'], 500);
+				}
+				sims_json_response([
+					'success' => true,
+					'items' => $serviceData['rows'] ?? [],
+					'metrics' => $serviceData['metrics'] ?? [],
+					'pagination' => $serviceData['pagination'] ?? [],
+					'filters' => $serviceData['filters'] ?? [],
+				]);
 			}
 
 			$serviceAction = URL(3) ?? '';
@@ -944,16 +962,18 @@ add_action('basic-admin_main_content',function(){
 				return;
 			}
 
-			$serviceScopeSql = $canViewAllOtherServices ? '' : ' WHERE s.created_by = :scope_user_id';
-			$serviceParams = $canViewAllOtherServices ? [] : ['scope_user_id' => (int)($session->id ?? 0)];
-			$otherServices = $db->query(
-				"SELECT s.*, creator.first_name AS creator_first_name, creator.last_name AS creator_last_name
-				 FROM sims_other_services s
-				 LEFT JOIN users creator ON creator.id = s.created_by
-				 {$serviceScopeSql}
-				 ORDER BY s.id DESC LIMIT 500",
-				$serviceParams
-			) ?: [];
+			$serviceData = sims_other_services_list_data($db, $canViewAllOtherServices, (int)($session->id ?? 0), $_GET);
+			$serviceSearch = $serviceData['filters']['search'] ?? '';
+			$serviceStatusFilter = $serviceData['filters']['status'] ?? '';
+			$serviceTypeFilter = $serviceData['filters']['service_type'] ?? '';
+			$serviceDateFrom = $serviceData['filters']['date_from'] ?? '';
+			$serviceDateTo = $serviceData['filters']['date_to'] ?? '';
+			$serviceMetrics = $serviceData['metrics'] ?? (object)[];
+			$serviceTotalRows = (int)($serviceData['pagination']['total_rows'] ?? 0);
+			$servicePage = (int)($serviceData['pagination']['page'] ?? 1);
+			$serviceTotalPages = (int)($serviceData['pagination']['total_pages'] ?? 1);
+			$servicePageSize = (int)($serviceData['pagination']['page_size'] ?? 25);
+			$otherServices = $serviceData['rows'] ?? [];
 			if($db->has_error){
 				error_log('[sims] Other-service list query failed: ' . ($db->error ?: 'database query failed'));
 				$serviceLoadError = true;

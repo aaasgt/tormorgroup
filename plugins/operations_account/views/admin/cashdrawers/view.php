@@ -811,6 +811,15 @@ window.toggleDenoHistoryModal = function() {
                             $dateCreated = $tx['date_created'] ?? '';
                             $status = $tx['trans_status'] ?? 'Unknown';
                             $statusLabel = preg_replace('/^vault:\s*/i', '', (string)$status);
+                            if (strcasecmp($statusLabel, 'Other Service Fee Received') === 0) {
+                                $statusLabel = 'Fee Received';
+                            } elseif (strcasecmp($statusLabel, 'Other Service Change Returned') === 0) {
+                                $statusLabel = 'Change Returned';
+                            } elseif (($tx['transaction_detail']['table'] ?? '') === 'sims_other_services' && strcasecmp($statusLabel, 'Approved') === 0) {
+                                $statusLabel = 'Fee Received';
+                            } elseif (($tx['transaction_detail']['table'] ?? '') === 'sims_other_services' && strcasecmp($statusLabel, 'Change') === 0) {
+                                $statusLabel = 'Change Returned';
+                            }
                             $lines = $tx['lines'] ?? [];
                             $meta  = $tx['meta'] ?? ['has_ghs' => false, 'has_cfa' => false, 'net_ghs' => 0.0, 'net_cfa' => 0.0];
                             $typeLabel = 'Movement';
@@ -818,8 +827,16 @@ window.toggleDenoHistoryModal = function() {
                         $netCfa = (float)($meta['net_cfa'] ?? 0);
                         if (operations_account_is_opening_snapshot_status($status ?? null)) {
                             $typeLabel = 'Opening Snapshot';
+                        } elseif (($tx['transaction_detail']['table'] ?? '') === 'sims_other_services') {
+                            $typeLabel = strcasecmp((string)$status, 'Other Service Change Returned') === 0 || strcasecmp((string)$status, 'Change') === 0
+                                ? 'SIM Other Service Change'
+                                : 'SIM Other Service Fee';
                         } elseif (stripos((string)$status, 'vault:') === 0) {
                             $typeLabel = 'Vault Transaction';
+                        } elseif (strcasecmp((string)$status, 'Other Service Fee Received') === 0) {
+                            $typeLabel = 'SIM Other Service Fee';
+                        } elseif (strcasecmp((string)$status, 'Other Service Change Returned') === 0) {
+                            $typeLabel = 'SIM Other Service Change';
                         // Treat zero-net movements without trans_id as denomination exchanges
                         } elseif (empty($txId) && abs($netGhs) < 0.01 && abs($netCfa) < 0.01) {
                             $typeLabel = 'Exchange';
@@ -848,6 +865,14 @@ window.toggleDenoHistoryModal = function() {
                             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                                 <?php
                                     if (strcasecmp($status, 'Exchange') === 0) {
+                                        $badgeClass = 'status-exchange';
+                                    } elseif (($tx['transaction_detail']['table'] ?? '') === 'sims_other_services') {
+                                        $badgeClass = strcasecmp((string)$status, 'Change') === 0 || strcasecmp((string)$status, 'Other Service Change Returned') === 0
+                                            ? 'status-exchange'
+                                            : 'status-pending';
+                                    } elseif (strcasecmp($status, 'Other Service Fee Received') === 0) {
+                                        $badgeClass = 'status-pending';
+                                    } elseif (strcasecmp($status, 'Other Service Change Returned') === 0) {
                                         $badgeClass = 'status-exchange';
                                     } elseif (operations_account_is_opening_snapshot_status($status ?? null)) {
                                         $badgeClass = 'status-opening';
@@ -1511,6 +1536,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .replace(/^ezwichs$/i, 'Ezwich Transaction')
         .replace(/^payment_services$/i, 'Payment Service Transaction')
         .replace(/^cashpickups$/i, 'Cash Pickup')
+        .replace(/^sims_other_services$/i, 'SIM Other Service Request')
         .replace(/_/g, ' ')
         .replace(/\b\w/g, char => char.toUpperCase());
     const renderDenoTransactionDetail = (tx) => {
@@ -1543,9 +1569,14 @@ document.addEventListener('DOMContentLoaded', function() {
     };
     const renderDenoHistoryCard = (tx, index) => {
         const status = tx.trans_status || 'Unknown';
-        const displayStatus = status.replace(/^vault:\s*/i, '');
+        let displayStatus = status.replace(/^vault:\s*/i, '');
+        if (displayStatus.toLowerCase() === 'other service fee received') displayStatus = 'Fee Received';
+        if (displayStatus.toLowerCase() === 'other service change returned') displayStatus = 'Change Returned';
         const lines = Array.isArray(tx.lines) ? tx.lines : [];
         const meta = tx.meta || {};
+        const detail = tx.transaction_detail || null;
+        if (detail && detail.table === 'sims_other_services' && displayStatus.toLowerCase() === 'approved') displayStatus = 'Fee Received';
+        if (detail && detail.table === 'sims_other_services' && displayStatus.toLowerCase() === 'change') displayStatus = 'Change Returned';
         const netGhs = Number(meta.net_ghs || 0);
         const netCfa = Number(meta.net_cfa || 0);
         const balanceBefore = tx.balance_before || {};
@@ -1556,6 +1587,14 @@ document.addEventListener('DOMContentLoaded', function() {
             typeLabel = 'Vault Transaction';
         } else if (displayStatus.toLowerCase() === 'exchange') {
             typeLabel = 'Exchange';
+        } else if (detail && detail.table === 'sims_other_services') {
+            typeLabel = status.toLowerCase() === 'other service change returned' || status.toLowerCase() === 'change'
+                ? 'SIM Other Service Change'
+                : 'SIM Other Service Fee';
+        } else if (status.toLowerCase() === 'other service fee received') {
+            typeLabel = 'SIM Other Service Fee';
+        } else if (status.toLowerCase() === 'other service change returned') {
+            typeLabel = 'SIM Other Service Change';
         } else if (meta.has_ghs && meta.has_cfa) {
             typeLabel = 'FX Exchange';
         } else {
@@ -1572,9 +1611,13 @@ document.addEventListener('DOMContentLoaded', function() {
                 totalGhs += Number(line.volume || 0);
             }
         });
-        const badgeClass = displayStatus.toLowerCase() === 'exchange'
-            ? 'status-exchange'
-            : (displayStatus === 'Approved' ? 'status-pending' : 'status-draft');
+        const badgeClass = detail && detail.table === 'sims_other_services'
+            ? (status.toLowerCase() === 'change' || status.toLowerCase() === 'other service change returned' ? 'status-exchange' : 'status-pending')
+            : (status.toLowerCase() === 'other service fee received'
+                ? 'status-pending'
+                : (status.toLowerCase() === 'other service change returned' || displayStatus.toLowerCase() === 'exchange'
+                    ? 'status-exchange'
+                    : (displayStatus === 'Approved' ? 'status-pending' : 'status-draft')));
         
         // Format balance numbers
         const balBeforeGhs = Number(balanceBefore.ghs || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
