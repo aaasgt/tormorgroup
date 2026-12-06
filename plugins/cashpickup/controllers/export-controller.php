@@ -827,29 +827,131 @@ try {
 			$sendCsv('cashpickup_customers_' . $stamp . '.csv', $headers, $outRows);
 		} elseif ($format === 'pdf') {
 			$org = $getOrg();
-			$rowsHtml = '';
-			foreach ($outRows as $rr) {
-				$rowsHtml .= '<tr>';
-				foreach ($rr as $c) {
-					$rowsHtml .= '<td>' . $escape($c) . '</td>';
+			$logoDataUri = '';
+			foreach ([
+				defined('APP_LOGO2') ? (string)APP_LOGO2 : '',
+				defined('APP_LOGO') ? (string)APP_LOGO : '',
+				(string)($org['logo'] ?? ''),
+			] as $logoSource) {
+				$logoDataUri = app_pdf_image_data_uri($logoSource);
+				if ($logoDataUri !== '') {
+					break;
 				}
-				$rowsHtml .= '</tr>';
 			}
-			$html = $orgHeaderHtml($org);
-			$html .= '<h2 style="margin:0">Cashpickup Customers Ledger</h2>';
-			$html .= '<div style="font-size:11px;color:#666">Generated: ' . $escape(date('Y-m-d H:i:s')) . '</div>';
-			$html .= '<h3 style="margin-top:12px">Metrics</h3>';
-			$html .= '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-size:10px">';
-			$html .= '<tr><th style="background:#f2f2f2;width:40%">Total Transactions</th><td>' . $escape((string)$totalTransactions) . '</td></tr>';
-			$html .= '<tr><th style="background:#f2f2f2">Total Received</th><td>GHS ' . $escape(number_format((float)($metricTotals['total_received'] ?? 0), 2, '.', '')) . '</td></tr>';
-			$html .= '<tr><th style="background:#f2f2f2">Total Paid Out</th><td>GHS ' . $escape(number_format((float)($metricTotals['total_paid_out'] ?? 0), 2, '.', '')) . '</td></tr>';
-			$html .= '<tr><th style="background:#f2f2f2">Balance</th><td>GHS ' . $escape(number_format((float)($metricTotals['balance'] ?? 0), 2, '.', '')) . '</td></tr>';
-			$html .= '</table>';
-			$html .= '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;margin-top:10px;font-size:10px">';
-			$html .= '<thead><tr>';
-			foreach ($headers as $h) { $html .= '<th style="background:#f2f2f2">' . $escape($h) . '</th>'; }
+			$logoHtml = $logoDataUri !== ''
+				? '<img class="customer-statement-logo" src="' . $escape($logoDataUri) . '" alt="">'
+				: '';
+			$reportTitle = strtolower(trim((string)($_GET['tab'] ?? 'customers'))) === 'new'
+				? 'New Customer Registrations'
+				: 'Customer Ledger';
+			$filterDetails = [];
+			$searchFilter = trim((string)($_GET['find'] ?? ''));
+			$dateFromFilter = trim((string)($_GET['date_from'] ?? ''));
+			$dateToFilter = trim((string)($_GET['date_to'] ?? ''));
+			$statusFilter = trim((string)($_GET['status'] ?? ''));
+			if ($searchFilter !== '') {
+				$filterDetails[] = 'Search: ' . $searchFilter;
+			}
+			if ($dateFromFilter !== '' || $dateToFilter !== '') {
+				$filterDetails[] = 'Dates: ' . ($dateFromFilter !== '' ? $dateFromFilter : 'Any')
+					. ' to ' . ($dateToFilter !== '' ? $dateToFilter : 'Any');
+			}
+			if ($statusFilter !== '') {
+				$filterDetails[] = 'Status: ' . ucfirst($statusFilter);
+			}
+			$filterSummary = $filterDetails !== [] ? implode(' · ', $filterDetails) : 'All matching customers';
+			$styles = <<<'CSS'
+@page { size: A4 landscape; margin: 10mm; }
+* { box-sizing: border-box; }
+body { margin: 0; color: #1d2b40; font-family: "DejaVu Sans", sans-serif; font-size: 8pt; }
+.customer-statement { width: 100%; }
+.customer-statement-hero { padding: 16px 18px; border-bottom: 4px solid #16834a; background-color: #16344a; color: #fff; }
+.customer-statement-brand { display: table; width: 100%; margin-bottom: 12px; }
+.customer-statement-brand-logo, .customer-statement-brand-details { display: table-cell; vertical-align: middle; }
+.customer-statement-brand-logo { width: 70px; }
+.customer-statement-logo { display: block; max-width: 58px; max-height: 42px; object-fit: contain; }
+.customer-statement-org { color: #fff; font-size: 10pt; font-weight: bold; letter-spacing: .4px; }
+.customer-statement-org-detail { margin-top: 3px; color: #fff; font-size: 7pt; }
+.customer-statement-eyebrow { margin-bottom: 4px; color: #b7d8d0; font-size: 7pt; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; }
+.customer-statement-title { margin: 0; color: #fff; font-size: 19pt; }
+.customer-statement-description { margin-top: 6px; color: #fff; font-size: 7.5pt; }
+.customer-statement-summary { width: 100%; margin: 11px 0 12px; border-collapse: separate; border-spacing: 5px 0; table-layout: fixed; }
+.customer-statement-summary td { width: 20%; padding: 0; vertical-align: top; }
+.customer-statement-summary-card { min-height: 55px; padding: 9px; border: 1px solid #d7e0e9; border-top: 3px solid #16834a; background: #f3f6fa; }
+.customer-statement-summary-label { display: block; margin-bottom: 5px; color: #5b6b7c; font-size: 6.5pt; font-weight: bold; text-transform: uppercase; }
+.customer-statement-summary-value { color: #1d2b40; font-size: 10pt; font-weight: bold; }
+.customer-statement-section { margin: 10px 0 5px; color: #1d2b40; font-size: 10pt; font-weight: bold; }
+.customer-statement-table { width: 100%; border-collapse: collapse; table-layout: fixed; color: #1d2b40; font-size: 6.5pt; }
+.customer-statement-table thead { display: table-header-group; }
+.customer-statement-table th { padding: 7px 5px; border: 1px solid #ccd6e0; background: #e9eff5; color: #46596c; font-size: 6pt; text-align: left; text-transform: uppercase; }
+.customer-statement-table td { padding: 6px 5px; border: 1px solid #d7e0e9; vertical-align: top; overflow-wrap: anywhere; }
+.customer-statement-table tbody tr:nth-child(even) { background: #f7f9fb; }
+.customer-statement-table tbody tr { page-break-inside: avoid; }
+.customer-statement-table .customer-id { color: #526276; font-weight: bold; }
+.customer-statement-table .customer-name { color: #1d2b40; font-weight: bold; }
+.customer-statement-table .customer-number { text-align: right; }
+.customer-statement-table .customer-balance-positive { color: #087443; font-weight: bold; }
+.customer-statement-table .customer-balance-negative { color: #b8323d; font-weight: bold; }
+.customer-statement-empty { padding: 16px !important; color: #5b6b7c; text-align: center; }
+.customer-statement-footer { margin-top: 9px; padding-top: 6px; border-top: 1px solid #d7e0e9; color: #5b6b7c; font-size: 6.5pt; }
+CSS;
+			$html = '<!doctype html><html><head><meta charset="UTF-8"><style>' . $styles . '</style></head><body>';
+			$html .= '<div class="customer-statement"><header class="customer-statement-hero">';
+			$html .= '<div class="customer-statement-brand"><div class="customer-statement-brand-logo">' . $logoHtml . '</div>';
+			$html .= '<div class="customer-statement-brand-details"><div class="customer-statement-org">' . $escape((string)($org['name'] ?? 'Organization')) . '</div>';
+			if (trim((string)($org['title'] ?? '')) !== '') {
+				$html .= '<div class="customer-statement-org-detail">' . $escape($org['title']) . '</div>';
+			}
+			$orgContacts = [];
+			foreach (['Office' => 'phone', 'CEO' => 'alt_phone', 'Sim' => 'sim'] as $label => $field) {
+				$value = trim((string)($org[$field] ?? ''));
+				if ($value !== '') {
+					$orgContacts[] = $label . ': ' . $value;
+				}
+			}
+			if ($orgContacts !== []) {
+				$html .= '<div class="customer-statement-org-detail">' . $escape(implode(' · ', $orgContacts)) . '</div>';
+			}
+			$html .= '</div></div><div class="customer-statement-eyebrow">Cashpickup Customer Report</div>';
+			$html .= '<h1 class="customer-statement-title">' . $escape($reportTitle) . '</h1>';
+			$html .= '<div class="customer-statement-description">' . $escape($filterSummary) . ' · Generated ' . $escape(date('Y-m-d H:i:s')) . '</div>';
+			$html .= '</header><table class="customer-statement-summary"><tbody><tr>';
+			foreach ([
+				['Customers', number_format(count($rows))],
+				['Transactions', number_format($totalTransactions)],
+				['Total Received', 'GHS ' . number_format((float)($metricTotals['total_received'] ?? 0), 2)],
+				['Total Paid Out', 'GHS ' . number_format((float)($metricTotals['total_paid_out'] ?? 0), 2)],
+				['Balance', 'GHS ' . number_format((float)($metricTotals['balance'] ?? 0), 2)],
+			] as [$label, $value]) {
+				$html .= '<td><div class="customer-statement-summary-card"><span class="customer-statement-summary-label">' . $escape($label) . '</span>';
+				$html .= '<span class="customer-statement-summary-value">' . $escape($value) . '</span></div></td>';
+			}
+			$html .= '</tr></tbody></table><div class="customer-statement-section">Customer Accounts</div>';
+			$rowsHtml = '';
+			foreach ($outRows as $index => $customerRow) {
+				$balance = (float)($rows[$index]->total_received ?? 0)
+					- (float)($rows[$index]->total_paid_out ?? 0)
+					- (float)($rows[$index]->credit_balance_debit ?? 0);
+				$rowsHtml .= '<tr><td class="customer-id">#' . $escape($customerRow[0]) . '</td>';
+				$rowsHtml .= '<td class="customer-name">' . $escape($customerRow[1]) . '</td>';
+				$rowsHtml .= '<td>' . $escape($customerRow[2]) . '</td><td>' . $escape($customerRow[3]) . '</td>';
+				$rowsHtml .= '<td>' . $escape($customerRow[4]) . '</td><td>' . $escape($customerRow[5]) . '</td>';
+				$rowsHtml .= '<td class="customer-number">' . $escape($customerRow[6]) . '</td>';
+				$balanceClass = $balance < 0 ? 'customer-balance-negative' : 'customer-balance-positive';
+				$rowsHtml .= '<td class="customer-number ' . $balanceClass . '">GHS ' . $escape($customerRow[7]) . '</td>';
+				$rowsHtml .= '<td>' . $escape($customerRow[8]) . '</td></tr>';
+			}
+			if ($rowsHtml === '') {
+				$rowsHtml = '<tr><td class="customer-statement-empty" colspan="9">No customers match the selected filters.</td></tr>';
+			}
+			$html .= '<table class="customer-statement-table"><thead><tr>';
+			$columnWidths = ['6%', '17%', '11%', '9%', '12%', '13%', '8%', '12%', '12%'];
+			foreach ($headers as $index => $header) {
+				$html .= '<th style="width:' . $columnWidths[$index] . '">' . $escape($header) . '</th>';
+			}
 			$html .= '</tr></thead><tbody>' . $rowsHtml . '</tbody></table>';
-			$sendPdf('cashpickup_customers_' . $stamp . '.pdf', 'Cashpickup Customers Ledger', $html);
+			$html .= '<div class="customer-statement-footer">This is an automatically generated Cashpickup customer statement.</div></div></body></html>';
+			$sendPdf('cashpickup_customers_' . $stamp . '.pdf', 'Cashpickup Customers Ledger', $html, 'landscape');
 		} else {
 			$sendXlsx('cashpickup_customers_' . $stamp . '.xlsx', 'Customers', $headers, $outRows);
 		}
