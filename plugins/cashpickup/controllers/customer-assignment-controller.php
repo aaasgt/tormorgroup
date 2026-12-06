@@ -115,7 +115,7 @@ try {
 	if (!\CashpickupActivity\record(
 		'assigned',
 		$actorId,
-		'Customer #' . $customerId . ' balance of ' . number_format($amount, 2, '.', '') . ' assigned to user #' . $targetUserId . '.',
+		'Customer #' . $customerId . ' balance of ' . number_format($amount, 2, '.', '') . ' assigned to ' . \CashpickupActivity\user_display_name($targetUserId) . '.',
 		'cashpickup_customer_assignments'
 	)) {
 		throw new \RuntimeException('Unable to record the customer assignment activity.');

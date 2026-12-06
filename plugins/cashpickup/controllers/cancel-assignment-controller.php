@@ -217,7 +217,7 @@ try {
 	if (!\CashpickupActivity\record(
 		'cancelled',
 		$actorId,
-		'Payout assignment for cashpickup transaction #' . $receiveId . ' released from user #' . $targetUserId . '.',
+		'Payout assignment for cashpickup transaction #' . $receiveId . ' released from ' . \CashpickupActivity\user_display_name($targetUserId) . '.',
 		'cashpickup_transfers'
 	)) {
 		throw new \RuntimeException('Unable to record the payout reassignment activity.');

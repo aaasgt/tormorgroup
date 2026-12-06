@@ -383,7 +383,16 @@ add_action('basic-admin_main_content',function(){
 		// Fetch recent activities with explicit integer LIMIT/OFFSET to avoid binding issues
 		$limit  = (int)$limit;
 		$offset = (int)$offset;
-		$query  = "SELECT * FROM logs ORDER BY id DESC LIMIT $limit OFFSET $offset";
+		$query  = "SELECT l.*,
+			COALESCE(
+				NULLIF(TRIM(CONCAT_WS(' ', NULLIF(u.first_name, ''), NULLIF(u.last_name, ''))), ''),
+				NULLIF(TRIM(l.user_name), ''),
+				NULLIF(TRIM(u.email), '')
+			) AS actor_name
+			FROM logs l
+			LEFT JOIN users u ON u.id = l.user_id
+			ORDER BY l.id DESC
+			LIMIT $limit OFFSET $offset";
 		$recentActivities = $db->query($query);
 
         // Fetch users server-side

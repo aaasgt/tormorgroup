@@ -1406,6 +1406,16 @@
         <!-- Recent Activities Log (full-width) -->
         <div class="col-lg-12 col-md-12 mb-5">
           <div class="card-ash p-3">
+            <?php
+              $activityUserNames = [];
+              foreach (is_array($users) ? $users : [] as $activityUser) {
+                $activityUserId = (int)($activityUser->id ?? 0);
+                $activityUserName = trim((string)($activityUser->first_name ?? '') . ' ' . (string)($activityUser->last_name ?? ''));
+                if ($activityUserId > 0 && $activityUserName !== '') {
+                  $activityUserNames[$activityUserId] = $activityUserName;
+                }
+              }
+            ?>
             <div class="recent-activities">
                 <div class="activity-header">
                   <div class="activity-heading">
@@ -1426,17 +1436,33 @@
                     <thead>
                       <tr>
                         <th scope="col">Date/Time</th>
+                        <th scope="col">Performed By</th>
                         <th scope="col">Description</th>
                       </tr>
                     </thead>
                     <tbody id="activityTable">
                       <?php if (!empty($recentActivities)): ?>
                           <?php foreach ($recentActivities as $activity): ?>
+                            <?php
+                              $activityActorName = trim((string)($activity->actor_name ?? ''));
+                              if ($activityActorName === '') {
+                                $activityActorId = (int)($activity->user_id ?? 0);
+                                $activityActorName = $activityActorId > 0
+                                  ? ($activityUserNames[$activityActorId] ?? 'User #' . $activityActorId)
+                                  : 'System';
+                              }
+                              $activityDescription = (string)($activity->description ?? '');
+                              $activityDescription = preg_replace_callback('/\buser\s+#(\d+)\b/i', static function(array $matches) use ($activityUserNames): string {
+                                $assignedUserId = (int)$matches[1];
+                                return $activityUserNames[$assignedUserId] ?? $matches[0];
+                              }, $activityDescription) ?? $activityDescription;
+                            ?>
                             <tr>
                               <td class="activity-date">
                                 <span class="activity-date-badge"><i class="fa fa-calendar-day" aria-hidden="true"></i><?= get_date_time($activity->date_created); ?></span>
                               </td>
-                              <td class="activity-description"><?= htmlspecialchars($activity->description); ?></td>
+                              <td class="activity-performer"><?= htmlspecialchars($activityActorName, ENT_QUOTES, 'UTF-8'); ?></td>
+                              <td class="activity-description"><?= htmlspecialchars($activityDescription, ENT_QUOTES, 'UTF-8'); ?></td>
                             </tr>
                         <?php endforeach; ?>
                       <?php endif; ?>

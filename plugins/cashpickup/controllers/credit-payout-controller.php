@@ -271,7 +271,7 @@ $creditNotificationRecord = [
 \CashpickupActivity\record(
 	'assigned',
 	$userId,
-	'Credit payout #' . $creditReceiveId . ' authorized and assigned to user #' . $assignToUserId . ' for ' . number_format($grossAmount, 2, '.', '') . '.',
+	'Credit payout #' . $creditReceiveId . ' authorized and assigned to ' . \CashpickupActivity\user_display_name($assignToUserId) . ' for ' . number_format($grossAmount, 2, '.', '') . '.',
 	'cashpickup_transfers'
 );
 \cashpickup_whatsapp_notify(

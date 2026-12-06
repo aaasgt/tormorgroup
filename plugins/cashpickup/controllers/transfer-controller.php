@@ -649,7 +649,7 @@ try{
 		if (!\CashpickupActivity\record(
 			'assigned',
 			$actorId,
-			'Cashpickup transaction #' . $id . ' assigned to user #' . $targetUserId . ' for ' . number_format($transferAmount, 2, '.', '') . '.',
+			'Cashpickup transaction #' . $id . ' assigned to ' . \CashpickupActivity\user_display_name($targetUserId) . ' for ' . number_format($transferAmount, 2, '.', '') . '.',
 			'cashpickup_transfers'
 		)) {
 			throw new \RuntimeException('Unable to record the assignment activity.');

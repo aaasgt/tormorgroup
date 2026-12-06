@@ -454,12 +454,14 @@
 				$acknowledgementRows = [];
 				try {
 					$acknowledgementRows = $timelineDb->query(
-						"SELECT user_name, date_created
-						 FROM logs
-						 WHERE table_name = 'cashpickups'
-						 AND action = 'acknowledged'
-						 AND description = :acknowledgement_description
-						 ORDER BY date_created ASC",
+						"SELECT COALESCE(NULLIF(TRIM(CONCAT_WS(' ', NULLIF(u.first_name, ''), NULLIF(u.last_name, ''))), ''), l.user_name) AS user_name,
+						        l.date_created
+						 FROM logs l
+						 LEFT JOIN users u ON u.id = l.user_id
+						 WHERE l.table_name = 'cashpickups'
+						 AND l.action = 'acknowledged'
+						 AND l.description = :acknowledgement_description
+						 ORDER BY l.date_created ASC",
 						['acknowledgement_description' => 'Credit payout #' . (int)($row->id ?? 0) . ' acknowledged by its assigned higher-role approver.']
 					);
 					if ($timelineDb->has_error) {
@@ -758,15 +760,18 @@
 				$timelineParams = [];
 				foreach ($timelineIds as $index => $timelineId) {
 					$key = 'timeline_id_' . $index;
-					$timelineConditions[] = 'description LIKE :' . $key;
+					$timelineConditions[] = 'l.description LIKE :' . $key;
 					$timelineParams[$key] = '%#' . $timelineId . '%';
 				}
 				$activityRows = $timelineDb->query(
-					"SELECT action, user_name, description, date_created
-					 FROM logs
-					 WHERE table_name IN ('cashpickups', 'cashpickup_transfers')
+					"SELECT l.action,
+					        COALESCE(NULLIF(TRIM(CONCAT_WS(' ', NULLIF(u.first_name, ''), NULLIF(u.last_name, ''))), ''), l.user_name) AS user_name,
+					        l.description, l.date_created
+					 FROM logs l
+					 LEFT JOIN users u ON u.id = l.user_id
+					 WHERE l.table_name IN ('cashpickups', 'cashpickup_transfers')
 					 AND (" . implode(' OR ', $timelineConditions) . ")
-					 ORDER BY date_created ASC",
+					 ORDER BY l.date_created ASC",
 					$timelineParams
 				);
 				if ($timelineDb->has_error) {
@@ -774,6 +779,9 @@
 				}
 				foreach (is_array($activityRows) ? $activityRows : [] as $activityRow) {
 					$description = trim((string)($activityRow->description ?? ''));
+					$description = preg_replace_callback('/\buser\s+#(\d+)\b/i', static function(array $matches): string {
+						return \CashpickupActivity\user_display_name((int)$matches[1]);
+					}, $description) ?? $description;
 					$action = strtolower(trim((string)($activityRow->action ?? '')));
 					$matchedId = 0;
 					foreach ($timelineIds as $timelineId) {
