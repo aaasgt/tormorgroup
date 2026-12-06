@@ -92,7 +92,9 @@ try {
 		message_success($approvalStatus === 'approved'
 			? 'Customer already existed. Details updated.'
 			: 'Customer registration updated and submitted for approval.');
-		redirect($admin_route . '/' . $plugin_route . '/customer/' . $existingId);
+		redirect($approvalStatus === 'pending'
+			? $admin_route . '/' . $plugin_route . '/customers?tab=new'
+			: $admin_route . '/' . $plugin_route . '/customer/' . $existingId);
 	}
 
 	$customer = \CashpickupLedger\upsert_customer($payload, $userId, $db, [
@@ -116,7 +118,9 @@ try {
 	message_success($approvalStatus === 'approved'
 		? 'Customer registered successfully.'
 		: 'Customer registration submitted for approval.');
-	redirect($admin_route . '/' . $plugin_route . '/customer/' . (int)$customer['id']);
+	redirect($approvalStatus === 'pending'
+		? $admin_route . '/' . $plugin_route . '/customers?tab=new'
+		: $admin_route . '/' . $plugin_route . '/customer/' . (int)$customer['id']);
 } catch (\Throwable $e) {
 	message_fail('Unable to register customer.');
 	redirect($admin_route . '/' . $plugin_route . '/customer_new');

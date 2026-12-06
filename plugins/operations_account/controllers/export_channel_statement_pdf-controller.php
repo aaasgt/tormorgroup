@@ -6,6 +6,16 @@ while (ob_get_level() > 0) {
 
 $channelStatementPdf = true;
 $admin_route = 'admin';
+$channelStatementLogoDataUri = '';
+foreach ([
+	defined('APP_LOGO2') ? (string)APP_LOGO2 : '',
+	defined('APP_LOGO') ? (string)APP_LOGO : '',
+] as $appLogoPath) {
+	$channelStatementLogoDataUri = app_pdf_image_data_uri($appLogoPath);
+	if ($channelStatementLogoDataUri !== '') {
+		break;
+	}
+}
 ob_start();
 require plugin_path('views/admin/cashdrawers/channel_statement.php');
 $html = ob_get_clean();
@@ -18,6 +28,7 @@ $pdfStyles = '
 	body { margin: 0; color: #1d2b40; font-family: "DejaVu Sans", sans-serif; font-size: 8pt; }
 	.channel-statement { width: 100%; color: #1d2b40; }
 	.channel-statement-hero { padding: 14px; background: #16344a; color: #fff; }
+	.channel-statement-logo { display: block; max-width: 120px; max-height: 42px; margin-bottom: 8px; object-fit: contain; }
 	.channel-statement-eyebrow { margin-bottom: 4px; color: #b7d8d0; font-size: 7pt; font-weight: bold; letter-spacing: 1px; text-transform: uppercase; }
 	.channel-statement-title { margin: 0; color: #fff; font-size: 19pt; }
 	.channel-statement-description { margin-top: 5px; color: #e0eceb; font-size: 8pt; }
@@ -55,11 +66,16 @@ $pdfStyles = '
 $html = '<!doctype html><html><head><meta charset="UTF-8"><style>' . $pdfStyles . '</style></head><body>' . $html . '</body></html>';
 
 try {
-	$autoload = ROOTPATH . 'vendor/autoload.php';
-	if (!is_file($autoload)) {
+	$autoloadLoaded = false;
+	foreach ([ROOTPATH . 'assets/vendor/autoload.php', ROOTPATH . 'vendor/autoload.php'] as $autoload) {
+		if (is_file($autoload)) {
+			require_once $autoload;
+			$autoloadLoaded = true;
+		}
+	}
+	if (!$autoloadLoaded) {
 		throw new \RuntimeException('PDF library autoloader is unavailable.');
 	}
-	require_once $autoload;
 	if (!class_exists(\Dompdf\Dompdf::class)) {
 		throw new \RuntimeException('PDF generator is unavailable.');
 	}

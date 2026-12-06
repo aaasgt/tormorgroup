@@ -199,6 +199,33 @@
 		$statementRows = [];
 		$statementTotalRows = 0;
 	}
+	$pendingWithdrawalRows = [];
+	if ($canApproveDeny || user_can('is_admin')) {
+		$pendingWithdrawalRows = $db->query(
+			"SELECT id, amount_paid_out, pickup_charge, approval_status, transaction_status,
+			        payment_method, approval_assigned_to, date_created, confirmed_by, tracking_id
+			 FROM cashpickups
+			 WHERE deleted = 0
+			 AND {$baseMatchSql}
+			 AND LOWER(TRIM(COALESCE(transaction_side,''))) = 'pay'
+			 AND LOWER(TRIM(COALESCE(source,''))) = 'customer_withdrawal'
+			 AND (
+				LOWER(TRIM(COALESCE(approval_status,''))) IN ('pending','draft')
+				OR (
+					TRIM(COALESCE(approval_status,'')) = ''
+					AND LOWER(TRIM(COALESCE(transaction_status,''))) LIKE 'pending%'
+				)
+			 )
+			 AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+			 AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+			 ORDER BY date_created DESC, id DESC",
+			$baseParams
+		);
+		if ($db->has_error) {
+			throw new \RuntimeException('Unable to load pending customer withdrawal approvals.');
+		}
+		$pendingWithdrawalRows = $pendingWithdrawalRows ?: [];
+	}
 	$statementExportParamsPdf = ['resource' => 'customer', 'id' => $customerId, 'format' => 'pdf'];
 	$statementExportParamsXlsx = ['resource' => 'customer', 'id' => $customerId, 'format' => 'xlsx'];
 	foreach (['find' => $find, 'date_from' => $dateFrom, 'date_to' => $dateTo] as $exportKey => $exportValue) {
@@ -722,7 +749,7 @@
 		<?php
 	};
 
-	$renderTxResults = function() use ($txRows, $admin_route, $plugin_route, $customerId, $totalRows, $limit, $pager, $canApproveDeny) {
+	$renderTxResults = function() use ($txRows, $admin_route, $plugin_route, $customerId, $user_id, $totalRows, $limit, $pager, $canApproveDeny) {
 		$totalPages = (int)ceil(((float)$totalRows) / max(1, (int)$limit));
 		$csrfField = csrf();
 		$typeLabels = [
@@ -770,8 +797,7 @@
 							$canApproveActivity = $canApproveDeny
 								&& $recordId > 0
 								&& $type !== 'credit_issued'
-								&& $approvalAssigneeId > 0
-								&& $approvalAssigneeId === $user_id
+								&& ($approvalAssigneeId <= 0 || $approvalAssigneeId === $user_id)
 								&& ($approvalStatus === 'pending'
 									|| ($approvalStatus === '' && strpos($transactionStatus, 'pending') === 0));
 						?>
@@ -812,6 +838,12 @@
 										<?php endif; ?>
 										<?php if($relatedId > 0): ?>
 											<a class="btn btn-sm btn-outline-primary" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$relatedId?>"><i class="fa fa-arrow-up-right-from-square me-1"></i> Details</a>
+										<?php endif; ?>
+										<?php if(user_can('is_admin') && $recordId > 0 && !preg_match('/denied|rejected|cancelled|canceled/i', $approvalStatus . ' ' . $transactionStatus)): ?>
+											<button class="btn btn-sm btn-outline-danger" type="button" title="Cancel transaction"
+												data-cashpickup-cancel data-cancel-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/cancel/<?=$recordId?>" data-transaction-id="<?=$recordId?>">
+												<i class="fa fa-ban me-1" aria-hidden="true"></i>Cancel
+											</button>
 										<?php endif; ?>
 									</div>
 								</div>
@@ -854,8 +886,7 @@
 									$canApproveActivity = $canApproveDeny
 										&& $recordId > 0
 										&& $type !== 'credit_issued'
-										&& $approvalAssigneeId > 0
-										&& $approvalAssigneeId === $user_id
+										&& ($approvalAssigneeId <= 0 || $approvalAssigneeId === $user_id)
 										&& ($approvalStatus === 'pending'
 											|| ($approvalStatus === '' && strpos($transactionStatus, 'pending') === 0));
 								?>
@@ -888,9 +919,15 @@
 											<form method="post" action="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/approve/<?=$recordId?>" class="d-inline">
 												<?=$csrfField?>
 												<input type="hidden" name="customer_id" value="<?=esc((string)$customerId)?>">
-												<button class="btn btn-sm btn-success" type="submit" title="Approve" aria-label="Approve"><i class="fa fa-check"></i></button>
+												<button class="btn btn-sm btn-success" type="submit" title="Approve" aria-label="Approve"><i class="fa fa-check me-1" aria-hidden="true"></i>Approve</button>
 											</form>
-											<button class="btn btn-sm btn-outline-danger" type="button" title="Reject" aria-label="Reject" data-cashpickup-reject data-deny-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=$recordId?>" data-transaction-id="<?=esc((string)$recordId)?>" data-customer-id="<?=esc((string)$customerId)?>"><i class="fa fa-times"></i></button>
+											<button class="btn btn-sm btn-outline-danger" type="button" title="Reject" aria-label="Reject" data-cashpickup-reject data-deny-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=$recordId?>" data-transaction-id="<?=esc((string)$recordId)?>" data-customer-id="<?=esc((string)$customerId)?>"><i class="fa fa-times me-1" aria-hidden="true"></i>Reject</button>
+										<?php endif; ?>
+										<?php if(user_can('is_admin') && $recordId > 0 && !preg_match('/denied|rejected|cancelled|canceled/i', $approvalStatus . ' ' . $transactionStatus)): ?>
+											<button class="btn btn-sm btn-outline-danger" type="button" title="Cancel transaction" aria-label="Cancel transaction"
+												data-cashpickup-cancel data-cancel-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/cancel/<?=$recordId?>" data-transaction-id="<?=$recordId?>">
+												<i class="fa fa-ban"></i>
+											</button>
 										<?php endif; ?>
 										<?php if($relatedId > 0): ?><a class="btn btn-sm btn-outline-primary" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$relatedId?>" aria-label="View details"><i class="fa fa-eye"></i></a><?php endif; ?>
 									</td>
@@ -1454,46 +1491,7 @@
 			<?php $renderTxResults(); ?>
 		</div>
 		<?php if($canApproveDeny): ?>
-			<div class="modal fade" id="cashpickupRejectModal" tabindex="-1" aria-labelledby="cashpickupRejectModalLabel" aria-hidden="true">
-				<div class="modal-dialog">
-					<div class="modal-content">
-						<form method="post" id="cashpickupRejectForm">
-							<div class="modal-header">
-								<h5 class="modal-title" id="cashpickupRejectModalLabel">Reject pending cashpickup</h5>
-								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-							</div>
-							<div class="modal-body">
-								<?=$csrfField?>
-								<input type="hidden" name="customer_id" value="<?=esc((string)$customerId)?>">
-								<label for="cashpickupRejectionReason" class="form-label">Rejection reason</label>
-								<textarea class="form-control" id="cashpickupRejectionReason" name="denial_reason" rows="4" required></textarea>
-							</div>
-							<div class="modal-footer">
-								<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-								<button type="submit" class="btn btn-danger"><i class="fa fa-times me-1"></i> Reject transaction</button>
-							</div>
-						</form>
-					</div>
-				</div>
-			</div>
-			<script>
-				(function(){
-					var modal = document.getElementById('cashpickupRejectModal');
-					var form = document.getElementById('cashpickupRejectForm');
-					var reason = document.getElementById('cashpickupRejectionReason');
-					if (!modal || !form || !reason) return;
-					document.addEventListener('click', function(event){
-						var trigger = event.target.closest('[data-cashpickup-reject]');
-						if (!trigger) return;
-						form.action = trigger.getAttribute('data-deny-url') || '';
-						reason.value = '';
-						if (window.bootstrap && bootstrap.Modal) {
-							bootstrap.Modal.getOrCreateInstance(modal).show();
-						}
-					});
-					modal.addEventListener('shown.bs.modal', function(){ reason.focus(); });
-				})();
-			</script>
+			<?php require plugin_path('views/admin/reject-modal.php'); ?>
 		<?php endif; ?>
 		<?php if(user_can('is_admin')): ?>
 			<?php require plugin_path('views/admin/cancel-modal.php'); ?>
@@ -1619,6 +1617,67 @@
 					<?php endif; ?>
 				</div>
 				<div class="card-body">
+					<?php if(!empty($pendingWithdrawalRows)): ?>
+						<div class="card border-warning-subtle mb-4">
+							<div class="card-header bg-warning-subtle d-flex flex-wrap justify-content-between align-items-center gap-2">
+								<strong><i class="fa fa-hourglass-half me-1" aria-hidden="true"></i> Pending withdrawal approvals</strong>
+								<span class="small text-body-secondary"><?=number_format(count($pendingWithdrawalRows))?> awaiting review</span>
+							</div>
+							<div class="table-responsive">
+								<table class="table table-sm align-middle mb-0">
+									<thead><tr><th>Request</th><th>Amount</th><th>Approver</th><th class="text-end">Actions</th></tr></thead>
+									<tbody>
+										<?php foreach($pendingWithdrawalRows as $withdrawal): ?>
+											<?php
+												$withdrawalId = (int)($withdrawal->id ?? 0);
+												$withdrawalApproval = strtolower(trim((string)($withdrawal->approval_status ?? '')));
+												$withdrawalStatus = strtolower(trim((string)($withdrawal->transaction_status ?? '')));
+												$withdrawalApproverId = (int)($withdrawal->approval_assigned_to ?? 0);
+												$canReviewWithdrawal = $canApproveDeny
+													&& $withdrawalId > 0
+													&& ($withdrawalApproverId <= 0 || $withdrawalApproverId === $user_id);
+											?>
+											<tr>
+												<td>
+													<div class="fw-semibold">#<?=esc((string)$withdrawalId)?> · <?=esc((string)($withdrawal->payment_method ?? 'Withdrawal'))?></div>
+													<div class="small text-body-secondary"><?=esc((string)($withdrawal->date_created ?? ''))?><?=trim((string)($withdrawal->tracking_id ?? '')) !== '' ? ' · ' . esc((string)$withdrawal->tracking_id) : ''?></div>
+												</td>
+												<td class="fw-semibold">GH&#8373; <?=number_format((float)($withdrawal->amount_paid_out ?? 0) + (float)($withdrawal->pickup_charge ?? 0), 2)?></td>
+												<td>
+													<?php if($withdrawalApproverId > 0): ?>
+														<?=esc($withdrawalApproverId === $user_id ? 'Assigned to you' : 'User #' . $withdrawalApproverId)?>
+													<?php else: ?>
+														<span class="text-body-secondary">Unassigned review</span>
+													<?php endif; ?>
+												</td>
+												<td class="text-end">
+													<?php if($canReviewWithdrawal): ?>
+														<form method="post" action="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/approve/<?=$withdrawalId?>" class="d-inline">
+															<?=csrf()?>
+															<input type="hidden" name="customer_id" value="<?=esc((string)$customerId)?>">
+															<input type="hidden" name="return_to_withdraw" value="1">
+															<button class="btn btn-sm btn-success" type="submit"><i class="fa fa-check me-1" aria-hidden="true"></i>Approve</button>
+														</form>
+														<button class="btn btn-sm btn-outline-danger" type="button" data-cashpickup-reject
+															data-deny-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=$withdrawalId?>"
+															data-transaction-id="<?=$withdrawalId?>" data-customer-id="<?=esc((string)$customerId)?>" data-reject-return-withdraw="1">
+															<i class="fa fa-times me-1" aria-hidden="true"></i>Reject
+														</button>
+													<?php endif; ?>
+													<?php if(user_can('is_admin') && !preg_match('/denied|rejected|cancelled|canceled/i', $withdrawalApproval . ' ' . $withdrawalStatus)): ?>
+														<button class="btn btn-sm btn-outline-danger" type="button" data-cashpickup-cancel
+															data-cancel-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/cancel/<?=$withdrawalId?>" data-transaction-id="<?=$withdrawalId?>">
+															<i class="fa fa-ban me-1" aria-hidden="true"></i>Cancel
+														</button>
+													<?php endif; ?>
+												</td>
+											</tr>
+										<?php endforeach; ?>
+									</tbody>
+								</table>
+							</div>
+						</div>
+					<?php endif; ?>
 					<?php if($canAssignPayout): ?>
 						<div class="card border mb-4">
 							<div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">

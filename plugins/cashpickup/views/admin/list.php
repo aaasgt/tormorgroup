@@ -143,7 +143,13 @@
 				FROM cashpickups queue_pay
 				WHERE (queue_pay.deleted IS NULL OR queue_pay.deleted = 0)
 				AND LOWER(queue_pay.transaction_side) = 'pay'
-				AND queue_pay.receive_id = cashpickups.id
+				AND (
+					queue_pay.receive_id = cashpickups.id
+					OR (
+						LOWER(TRIM(COALESCE(queue_pay.source,''))) = 'customer_withdrawal'
+						AND queue_pay.customer_id = cashpickups.customer_id
+					)
+				)
 				AND LOWER(TRIM(COALESCE(queue_pay.approval_status,''))) IN ('pending','draft')
 				AND LOWER(TRIM(COALESCE(queue_pay.transaction_status,''))) = 'approved'
 				AND queue_pay.confirmed_by IS NOT NULL AND queue_pay.confirmed_by != ''
@@ -439,6 +445,102 @@
 		$whereList{$paidWhereList}
 		ORDER BY {$listSortOrder}
 		LIMIT $limit OFFSET $offset", $rowParams) ?? [];
+	$pendingPayoutActionsByReceive = [];
+	$pendingCustomerWithdrawalsByCustomer = [];
+	if ($canApproveDeny && !empty($rows)) {
+		$receiveIds = array_values(array_unique(array_filter(array_map(
+			static fn($row): int => (int)($row->id ?? 0),
+			$rows
+		), static fn(int $id): bool => $id > 0)));
+		$customerIds = array_values(array_unique(array_filter(array_map(
+			static fn($row): int => (int)($row->customer_id ?? 0),
+			$rows
+		), static fn(int $id): bool => $id > 0)));
+		if (!empty($receiveIds)) {
+			$payoutParams = [];
+			$payoutPlaceholders = [];
+			foreach ($receiveIds as $index => $receiveId) {
+				$key = 'pending_receive_' . $index;
+				$payoutPlaceholders[] = ':' . $key;
+				$payoutParams[$key] = $receiveId;
+			}
+			$pendingPayoutRows = $db->query(
+				"SELECT id, receive_id, customer_id, approval_status, transaction_status, approval_assigned_to, amount_paid_out, pickup_charge, source
+				 FROM cashpickups
+				 WHERE (deleted IS NULL OR deleted = 0)
+				 AND LOWER(TRIM(COALESCE(transaction_side,''))) = 'pay'
+				 AND receive_id IN (" . implode(',', $payoutPlaceholders) . ")
+				 AND (
+					LOWER(TRIM(COALESCE(approval_status,''))) IN ('pending','draft')
+					OR (
+						TRIM(COALESCE(approval_status,'')) = ''
+						AND LOWER(TRIM(COALESCE(transaction_status,''))) LIKE 'pending%'
+					)
+				 )
+				 AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				 AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				 ORDER BY date_created DESC, id DESC",
+				$payoutParams
+			);
+			if ($pendingPayoutRows === false) {
+				throw new \RuntimeException('Unable to load pending payout approvals.');
+			}
+			foreach ($pendingPayoutRows ?: [] as $pendingPayoutRow) {
+				$receiveId = (int)($pendingPayoutRow->receive_id ?? 0);
+				if ($receiveId > 0) {
+					$pendingPayoutActionsByReceive[$receiveId][] = $pendingPayoutRow;
+				}
+			}
+		}
+		if (!empty($customerIds)) {
+			$withdrawalParams = [];
+			$customerPlaceholders = [];
+			foreach ($customerIds as $index => $customerId) {
+				$key = 'pending_customer_' . $index;
+				$customerPlaceholders[] = ':' . $key;
+				$withdrawalParams[$key] = $customerId;
+			}
+			$pendingCustomerWithdrawals = $db->query(
+				"SELECT id, customer_id, approval_status, transaction_status, approval_assigned_to, amount_paid_out, pickup_charge, source
+				 FROM cashpickups
+				 WHERE (deleted IS NULL OR deleted = 0)
+				 AND LOWER(TRIM(COALESCE(transaction_side,''))) = 'pay'
+				 AND LOWER(TRIM(COALESCE(source,''))) = 'customer_withdrawal'
+				 AND customer_id IN (" . implode(',', $customerPlaceholders) . ")
+				 AND (
+					LOWER(TRIM(COALESCE(approval_status,''))) IN ('pending','draft')
+					OR (
+						TRIM(COALESCE(approval_status,'')) = ''
+						AND LOWER(TRIM(COALESCE(transaction_status,''))) LIKE 'pending%'
+					)
+				 )
+				 AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				 AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				 ORDER BY date_created DESC, id DESC",
+				$withdrawalParams
+			);
+			if ($pendingCustomerWithdrawals === false) {
+				throw new \RuntimeException('Unable to load pending customer withdrawal approvals.');
+			}
+			foreach ($pendingCustomerWithdrawals ?: [] as $withdrawalRow) {
+				$customerId = (int)($withdrawalRow->customer_id ?? 0);
+				if ($customerId > 0) {
+					$pendingCustomerWithdrawalsByCustomer[$customerId][] = $withdrawalRow;
+				}
+			}
+		}
+		$shownCustomerWithdrawals = [];
+		foreach ($rows as $row) {
+			$customerId = (int)($row->customer_id ?? 0);
+			if ($customerId > 0 && !isset($shownCustomerWithdrawals[$customerId])) {
+				$pendingPayoutActionsByReceive[(int)($row->id ?? 0)] = array_merge(
+					$pendingPayoutActionsByReceive[(int)($row->id ?? 0)] ?? [],
+					$pendingCustomerWithdrawalsByCustomer[$customerId] ?? []
+				);
+				$shownCustomerWithdrawals[$customerId] = true;
+			}
+		}
+	}
 ?>
 
 <style>
@@ -467,6 +569,7 @@
 	.cashpickup-mobile-cols .btn-strip{display:flex;justify-content:flex-end;align-items:center;gap:.3rem;flex-wrap:wrap}
 	.cashpickup-mobile-cols .btn-strip form{display:flex!important;margin:0}
 	.cashpickup-mobile-cols .btn-strip .btn{width:30px;height:30px;min-height:30px;padding:.15rem;white-space:nowrap}
+	.cashpickup-mobile-cols .btn-strip .cashpickup-review-action{width:auto;height:auto;min-height:30px;padding:.25rem .55rem}
 	.cashpickup-mobile-cols .cashpickup-mobile-header{display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem}
 	.cashpickup-mobile-cols .cashpickup-mobile-heading{min-width:0;overflow-wrap:anywhere}
 	.cashpickup-mobile-cols .cashpickup-mobile-badges{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.25rem}
@@ -519,7 +622,7 @@
 </style>
 
 <?php
-	$renderResults = function() use ($rows, $totals, $widgetRows, $pager, $admin_route, $plugin_route, $limit, $user_id, $isManagerOrAdmin, $canApproveDeny, $getAllocationRemaining, $find, $sideFilter, $dateFrom, $dateTo, $assignedFilter, $paidFilter, $queue, $queueDefinitions, $queueCounts) {
+	$renderResults = function() use ($rows, $pendingPayoutActionsByReceive, $totals, $widgetRows, $pager, $admin_route, $plugin_route, $limit, $user_id, $isManagerOrAdmin, $canApproveDeny, $getAllocationRemaining, $find, $sideFilter, $dateFrom, $dateTo, $assignedFilter, $paidFilter, $queue, $queueDefinitions, $queueCounts) {
 		$totalPages = (int)ceil(((float)($totals->total_rows ?? 0)) / max(1, (int)$limit));
 		$cashpickupBalance = (float)($totals->balance_received ?? 0)
 			- (float)($totals->regular_paid_requested ?? 0)
@@ -724,7 +827,7 @@
 							$canApproveThis = $canApproveDeny
 								&& $approvalStatus === 'pending'
 								&& !$isCreditPayout
-								&& $approvalAssigneeId === $user_id;
+								&& ($approvalAssigneeId <= 0 || $approvalAssigneeId === $user_id);
 							$customerApprovalStatus = strtolower(trim((string)($r->customer_approval_status ?? 'approved')));
 							$isNewCustomer = in_array($customerApprovalStatus, ['pending','draft'], true);
 							$transactionStatus = strtolower(trim((string)($r->transaction_status ?? '')));
@@ -823,12 +926,40 @@
 														<?=$csrfField?>
 														<button class="btn btn-success" type="submit" title="Approve deposit" aria-label="Approve deposit"><i class="fa fa-check"></i></button>
 													</form>
-													<form method="post" action="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=$r->id?>" class="d-inline">
-														<?=$csrfField?>
-														<input type="hidden" name="denial_reason" value="">
-														<button class="btn btn-outline-danger" type="submit" title="Deny deposit" aria-label="Deny deposit"><i class="fa fa-times"></i></button>
-													</form>
+													<button class="btn btn-outline-danger" type="button" title="Reject deposit" aria-label="Reject deposit"
+														data-cashpickup-reject data-deny-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=esc((string)($r->id ?? 0))?>"
+														data-transaction-id="<?=esc((string)($r->id ?? 0))?>" data-customer-id="<?=esc((string)($r->customer_id ?? 0))?>" data-reject-return-view="1">
+														<i class="fa fa-times"></i>
+													</button>
 												<?php endif; ?>
+												<?php foreach($pendingPayoutActionsByReceive[(int)($r->id ?? 0)] ?? [] as $pendingPayout): ?>
+													<?php
+														$pendingPayoutId = (int)($pendingPayout->id ?? 0);
+														$pendingPayoutApproverId = (int)($pendingPayout->approval_assigned_to ?? 0);
+														$canApprovePendingPayout = $pendingPayoutId > 0
+															&& ($pendingPayoutApproverId <= 0 || $pendingPayoutApproverId === $user_id);
+													?>
+													<?php if($canApprovePendingPayout): ?>
+														<form method="post" action="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/approve/<?=$pendingPayoutId?>" class="d-inline">
+															<?=$csrfField?>
+															<input type="hidden" name="customer_id" value="<?=esc((string)($pendingPayout->customer_id ?? 0))?>">
+															<button class="btn btn-sm btn-success cashpickup-review-action" type="submit" title="Approve payout #<?=$pendingPayoutId?>">
+																<i class="fa fa-check me-1" aria-hidden="true"></i>Approve payout
+															</button>
+														</form>
+														<button class="btn btn-sm btn-outline-danger cashpickup-review-action" type="button" title="Reject payout #<?=$pendingPayoutId?>"
+															data-cashpickup-reject data-deny-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=$pendingPayoutId?>"
+															data-transaction-id="<?=$pendingPayoutId?>" data-customer-id="<?=esc((string)($pendingPayout->customer_id ?? 0))?>">
+															<i class="fa fa-times me-1" aria-hidden="true"></i>Reject payout
+														</button>
+													<?php endif; ?>
+													<?php if(user_can('is_admin') && $pendingPayoutId > 0): ?>
+														<button class="btn btn-sm btn-outline-danger cashpickup-review-action" type="button" title="Cancel payout #<?=$pendingPayoutId?>"
+															data-cashpickup-cancel data-cancel-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/cancel/<?=$pendingPayoutId?>" data-transaction-id="<?=$pendingPayoutId?>">
+															<i class="fa fa-ban me-1" aria-hidden="true"></i>Cancel payout
+														</button>
+													<?php endif; ?>
+												<?php endforeach; ?>
 												<?php
 													$cancelStatuses = strtolower(trim((string)($r->approval_status ?? ''))) . ' '
 														. strtolower(trim((string)($r->transaction_status ?? ''))) . ' ' . $displayApprovalStatus;
@@ -922,7 +1053,7 @@
 									$canApproveThis = $canApproveDeny
 										&& $approvalStatus === 'pending'
 										&& !$isCreditPayout
-										&& $approvalAssigneeId === $user_id;
+										&& ($approvalAssigneeId <= 0 || $approvalAssigneeId === $user_id);
 									$customerApprovalStatus = strtolower(trim((string)($r->customer_approval_status ?? 'approved')));
 									$isNewCustomer = in_array($customerApprovalStatus, ['pending','draft'], true);
 									$transactionStatus = strtolower(trim((string)($r->transaction_status ?? '')));
@@ -1023,12 +1154,38 @@
 												<?=$csrfField?>
 												<button class="btn btn-icon btn-success" type="submit" title="Approve"><i class="fa fa-check"></i></button>
 											</form>
-											<form method="post" action="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=$r->id?>" class="d-inline">
-												<?=$csrfField?>
-												<input type="hidden" name="denial_reason" value="">
-												<button class="btn btn-icon btn-danger" type="submit" title="Deny"><i class="fa fa-times"></i></button>
-											</form>
+											<button class="btn btn-icon btn-danger" type="button" title="Reject" aria-label="Reject"
+												data-cashpickup-reject data-deny-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=esc((string)($r->id ?? 0))?>"
+												data-transaction-id="<?=esc((string)($r->id ?? 0))?>" data-customer-id="<?=esc((string)($r->customer_id ?? 0))?>" data-reject-return-view="1">
+												<i class="fa fa-times"></i>
+											</button>
 										<?php endif; ?>
+										<?php foreach($pendingPayoutActionsByReceive[(int)($r->id ?? 0)] ?? [] as $pendingPayout): ?>
+											<?php
+												$pendingPayoutId = (int)($pendingPayout->id ?? 0);
+												$pendingPayoutApproverId = (int)($pendingPayout->approval_assigned_to ?? 0);
+												$canApprovePendingPayout = $pendingPayoutId > 0
+													&& ($pendingPayoutApproverId <= 0 || $pendingPayoutApproverId === $user_id);
+											?>
+											<?php if($canApprovePendingPayout): ?>
+												<form method="post" action="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/approve/<?=$pendingPayoutId?>" class="d-inline">
+													<?=$csrfField?>
+													<input type="hidden" name="customer_id" value="<?=esc((string)($pendingPayout->customer_id ?? 0))?>">
+													<button class="btn btn-sm btn-success" type="submit" title="Approve payout #<?=$pendingPayoutId?>"><i class="fa fa-check me-1" aria-hidden="true"></i>Approve payout</button>
+												</form>
+												<button class="btn btn-sm btn-outline-danger" type="button" title="Reject payout #<?=$pendingPayoutId?>"
+													data-cashpickup-reject data-deny-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=$pendingPayoutId?>"
+													data-transaction-id="<?=$pendingPayoutId?>" data-customer-id="<?=esc((string)($pendingPayout->customer_id ?? 0))?>">
+													<i class="fa fa-times me-1" aria-hidden="true"></i>Reject payout
+												</button>
+											<?php endif; ?>
+											<?php if(user_can('is_admin') && $pendingPayoutId > 0): ?>
+												<button class="btn btn-sm btn-outline-danger" type="button" title="Cancel payout #<?=$pendingPayoutId?>"
+													data-cashpickup-cancel data-cancel-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/cancel/<?=$pendingPayoutId?>" data-transaction-id="<?=$pendingPayoutId?>">
+													<i class="fa fa-ban me-1" aria-hidden="true"></i>Cancel payout
+												</button>
+											<?php endif; ?>
+										<?php endforeach; ?>
 										<a class="btn btn-icon btn-outline-primary" title="View" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$r->id?>"><i class="fa fa-eye"></i></a>
 										<?php
 											$cancelStatuses = strtolower(trim((string)($r->approval_status ?? ''))) . ' '
@@ -1210,6 +1367,9 @@
 </div>
 <div id="cashpickupListLoading" class="small text-muted mt-2" role="status" aria-live="polite" hidden>Updating cash pickups...</div>
 <div id="cashpickupListLoadError" class="alert alert-danger mt-2" role="alert" hidden>Unable to update the cashpickup list. Please try again.</div>
+<?php if($canApproveDeny): ?>
+	<?php require plugin_path('views/admin/reject-modal.php'); ?>
+<?php endif; ?>
 <?php require plugin_path('views/admin/cancel-modal.php'); ?>
 
 <script>

@@ -73,6 +73,10 @@ $approvalReturnPath = $returnToView
 	: (in_array($source, ['customer_withdrawal', 'customer_transfer'], true) && $returnCustomerId > 0
 		? $admin_route.'/'.$plugin_route.'/customer/'.$returnCustomerId
 		: $admin_route.'/'.$plugin_route.'/view/'.(int)($row->receive_id ?? 0));
+$returnToWithdraw = (string)($postdata['return_to_withdraw'] ?? '') === '1';
+if ($returnToWithdraw && $source === 'customer_withdrawal' && $returnCustomerId > 0) {
+	$approvalReturnPath = $admin_route.'/'.$plugin_route.'/customer/'.$returnCustomerId.'#withdraw-section';
+}
 $returnToParent = (string)($postdata['return_to_parent'] ?? '') === '1';
 $parentReceiveId = (int)($postdata['parent_receive_id'] ?? 0);
 $validParentReturn = $returnToParent
@@ -797,24 +801,32 @@ if ($side === 'pay') {
 	}
 }
 
-$notifyApprovalEvent(
-	'approved',
-	$side === 'receive'
-		? 'Assign an eligible agent to complete the payout.'
-		: 'Continue with any remaining payout work for this cashpickup.'
-);
-\CashpickupActivity\record(
-	'approved',
-	$actorId,
-	'Cashpickup transaction #' . $id . ' approved (' . $side . ', amount ' . number_format((float)($row->amount_involved ?? 0), 2, '.', '') . ').'
-);
+try {
+	$notifyApprovalEvent(
+		'approved',
+		$side === 'receive'
+			? 'Assign an eligible agent to complete the payout.'
+			: 'Continue with any remaining payout work for this cashpickup.'
+	);
+} catch (\Throwable $e) {
+	error_log('[cashpickup] Approval notification failed for transaction ' . $id . ': ' . $e->getMessage());
+}
+try {
+	\CashpickupActivity\record(
+		'approved',
+		$actorId,
+		'Cashpickup transaction #' . $id . ' approved (' . $side . ', amount ' . number_format((float)($row->amount_involved ?? 0), 2, '.', '') . ').'
+	);
+} catch (\Throwable $e) {
+	error_log('[cashpickup] Approval activity logging failed for transaction ' . $id . ': ' . $e->getMessage());
+}
 message_success('Cashpickup approved');
 if ($returnToView) {
 	redirect($admin_route.'/'.$plugin_route.'/view/'.$id);
 } elseif ($validParentReturn) {
 	redirect($approvalReturnPath);
 } elseif ($returnCustomerId > 0) {
-	redirect($admin_route.'/'.$plugin_route.'/customer/'.$returnCustomerId);
+	redirect($approvalReturnPath);
 } else {
 	redirect($admin_route.'/'.$plugin_route);
 }

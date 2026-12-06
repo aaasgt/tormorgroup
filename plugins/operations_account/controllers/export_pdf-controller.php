@@ -404,6 +404,17 @@ if ($db->table_exists(['drawer_balances'])) {
     $ecash_channels = array_values($uniqueEcashChannels);
 }
 
+$appLogoDataUri = '';
+foreach ([
+    defined('APP_LOGO2') ? (string)APP_LOGO2 : '',
+    defined('APP_LOGO') ? (string)APP_LOGO : '',
+] as $appLogoPath) {
+    $appLogoDataUri = app_pdf_image_data_uri($appLogoPath);
+    if ($appLogoDataUri !== '') {
+        break;
+    }
+}
+
 ob_start();
 ?>
 <!DOCTYPE html>
@@ -452,6 +463,13 @@ ob_start();
             font-size: 9pt;
             font-weight: bold;
             text-align: center;
+        }
+        .brand-table .brand-mark img {
+            display: block;
+            max-width: 31px;
+            max-height: 31px;
+            margin: 0 auto;
+            object-fit: contain;
         }
         .brand-table .brand-name-cell { padding-left: 9px !important; }
         .brand-name {
@@ -651,7 +669,7 @@ ob_start();
         <div class="header">
             <table class="brand-table">
                 <tr>
-                    <td class="brand-mark">TG</td>
+                    <td class="brand-mark"><?php if ($appLogoDataUri !== ''): ?><img src="<?= htmlspecialchars($appLogoDataUri, ENT_QUOTES, 'UTF-8') ?>" alt=""><?php else: ?>TG<?php endif; ?></td>
                     <td class="brand-name-cell">
                         <span class="brand-name"><?= htmlspecialchars(APP_NAME ?? 'TormorGroup') ?></span>
                         <span class="brand-tagline">Cash management</span>
@@ -978,27 +996,29 @@ ob_start();
 <?php
 $html = ob_get_clean();
 try {
-    $autoload = ROOTPATH . 'assets/vendor/autoload.php';
-    if (!is_file($autoload)) {
+    $autoloadLoaded = false;
+    foreach ([ROOTPATH . 'assets/vendor/autoload.php', ROOTPATH . 'vendor/autoload.php'] as $candidateAutoload) {
+        if (is_file($candidateAutoload)) {
+            require_once $candidateAutoload;
+            $autoloadLoaded = true;
+        }
+    }
+    if (!$autoloadLoaded) {
         throw new \RuntimeException('PDF library autoloader is unavailable.');
     }
-    require_once $autoload;
-    if (!class_exists(\Mpdf\Mpdf::class)) {
+    if (!class_exists(\Dompdf\Dompdf::class)) {
         throw new \RuntimeException('PDF generator is unavailable.');
     }
 
-    $pdf = new \Mpdf\Mpdf([
-        'mode' => 'utf-8',
-        'format' => 'A4',
-        'margin_left' => 12,
-        'margin_right' => 12,
-        'margin_top' => 14,
-        'margin_bottom' => 14,
-        'tempDir' => sys_get_temp_dir(),
-    ]);
-    $pdf->SetTitle('Cashdrawer Statement - ' . trim($row->user_first_name . ' ' . $row->user_last_name));
-    $pdf->WriteHTML($html);
-    $pdf->Output('cashdrawer-statement-' . $drawerId . '.pdf', 'D');
+    $options = new \Dompdf\Options();
+    $options->setDefaultFont('DejaVu Sans');
+    $options->setIsRemoteEnabled(false);
+    $pdf = new \Dompdf\Dompdf($options);
+    $pdf->addInfo('Title', 'Cashdrawer Statement - ' . trim($row->user_first_name . ' ' . $row->user_last_name));
+    $pdf->loadHtml($html, 'UTF-8');
+    $pdf->setPaper('A4', 'portrait');
+    $pdf->render();
+    $pdf->stream('cashdrawer-statement-' . $drawerId . '.pdf', ['Attachment' => true]);
 } catch (\Throwable $e) {
     error_log('Cashdrawer PDF export failed: ' . $e->getMessage());
     while (ob_get_level() > 0) {

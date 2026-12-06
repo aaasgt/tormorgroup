@@ -972,6 +972,64 @@ function get_image(?string $path = '', string $type = 'post')
 	return ROOT . '/assets/images/no_image.jpg';
 }
 
+function app_pdf_image_data_uri(?string $source): string
+{
+	$source = trim((string)$source);
+	if ($source === '') {
+		return '';
+	}
+
+	$projectRoot = realpath(defined('ROOTPATH') ? ROOTPATH : dirname(__DIR__, 2));
+	if ($projectRoot === false) {
+		return '';
+	}
+
+	$localPath = $source;
+	if (!is_file($localPath)) {
+		$urlPath = parse_url($source, PHP_URL_PATH);
+		if (!is_string($urlPath) || $urlPath === '') {
+			return '';
+		}
+
+		$rootUrlPath = parse_url(defined('ROOT') ? ROOT : '', PHP_URL_PATH);
+		if (is_string($rootUrlPath) && $rootUrlPath !== '' && $rootUrlPath !== '/'
+			&& ($urlPath === $rootUrlPath || str_starts_with($urlPath, rtrim($rootUrlPath, '/') . '/'))) {
+			$urlPath = substr($urlPath, strlen(rtrim($rootUrlPath, '/')));
+		}
+
+		$relativePath = rawurldecode(ltrim($urlPath, '/'));
+		if ($relativePath === '' || preg_match('~(?:^|[\\\\/])\.\.(?:[\\\\/]|$)~', $relativePath)) {
+			return '';
+		}
+		$localPath = $projectRoot . DIRECTORY_SEPARATOR
+			. str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $relativePath);
+	}
+
+	$localPath = realpath($localPath);
+	if ($localPath === false || !str_starts_with($localPath, $projectRoot . DIRECTORY_SEPARATOR)
+		|| !is_file($localPath) || !is_readable($localPath)) {
+		return '';
+	}
+
+	$mimeType = function_exists('mime_content_type') ? mime_content_type($localPath) : false;
+	if (!is_string($mimeType) || !in_array($mimeType, [
+		'image/png',
+		'image/jpeg',
+		'image/gif',
+		'image/webp',
+		'image/svg+xml',
+	], true)) {
+		return '';
+	}
+
+	$image = file_get_contents($localPath);
+	if (!is_string($image)) {
+		return '';
+	}
+
+	return 'data:' . $mimeType . ';base64,' . base64_encode($image);
+}
+
 function esc(?string $str):?string
 {
 	return htmlspecialchars($str);

@@ -1059,7 +1059,7 @@
         white-space: nowrap;
     }
 
-    /* ðŸ”¹ Panel (Hidden Initially, Slides in from Bottom) */
+    /* Panel (Hidden Initially, Slides in from Bottom) */
     .drawer-panel {
         position: fixed;
         left: 50%;
@@ -1095,7 +1095,7 @@
         z-index: 1000;
     }
 
-    /* ðŸ”¹ Panel Header */
+    /* Panel Header */
     .panel-header {
         display: flex;
         justify-content: space-between;
@@ -1104,7 +1104,7 @@
         padding-bottom: 10px;
     }
 
-    /* ðŸ”¹ Panel Body */
+    /* Panel Body */
     .panel-body {
         max-height: 85%;
         overflow-y: auto;
@@ -1118,7 +1118,7 @@
         color: inherit;
     }
 
-    /* ðŸ”¹ Overlay Effect (Optional) */
+    /* Overlay Effect (Optional) */
     .panel-overlay {
         position: fixed;
         top: 0;
@@ -5282,7 +5282,7 @@ document.addEventListener('DOMContentLoaded', function(){
                     <!-- Denominations Received (First) -->
                     <div class="mb-4">
                         <div class="d-flex align-items-center mb-2">
-                            <label class="form-label fw-bold small mb-0">ðŸ’° Denominations Received</label>
+                            <label class="form-label fw-bold small mb-0">Denominations Received</label>
                             <small class="text-muted ms-auto">What you're receiving</small>
                         </div>
                         <div id="receivedInputs" class="border rounded p-2" style="max-height: 140px; overflow-y: auto; background-color: var(--bs-body-bg);">
@@ -5319,7 +5319,7 @@ document.addEventListener('DOMContentLoaded', function(){
                     <!-- Denominations Given Out (Second) -->
                     <div class="mb-4">
                         <div class="d-flex align-items-center mb-2">
-                            <label class="form-label fw-bold small mb-0">ðŸ’¸ Denominations Given Out</label>
+                            <label class="form-label fw-bold small mb-0">Denominations Given Out</label>
                             <small class="text-muted ms-auto">What you're giving away</small>
                         </div>
                         <div id="availableDenosInfo" class="alert alert-info py-2 px-3 mb-2" style="font-size: 0.85rem; display: none;">

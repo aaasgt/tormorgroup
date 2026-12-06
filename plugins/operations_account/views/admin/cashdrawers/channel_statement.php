@@ -300,6 +300,9 @@ $statementQuery = http_build_query($statementQueryParams);
 <section class="channel-statement<?= $isPdfExport ? ' channel-statement--pdf' : '' ?>">
 	<header class="channel-statement-hero">
 		<div class="channel-statement-heading">
+			<?php if ($isPdfExport && !empty($channelStatementLogoDataUri)): ?>
+				<img class="channel-statement-logo" src="<?= $escape($channelStatementLogoDataUri) ?>" alt="">
+			<?php endif; ?>
 			<div class="channel-statement-eyebrow">Cashdrawer · Account statement</div>
 			<h2 class="channel-statement-title"><?= $escape($statementTitle) ?></h2>
 			<div class="channel-statement-description">

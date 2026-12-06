@@ -19,9 +19,13 @@ try {
 	// ignore
 }
 
-$autoload = __DIR__ . '/../../../assets/vendor/autoload.php';
-if (file_exists($autoload)) {
-	require_once $autoload;
+foreach ([
+	__DIR__ . '/../../../assets/vendor/autoload.php',
+	dirname(__DIR__, 3) . '/vendor/autoload.php',
+] as $autoload) {
+	if (is_file($autoload)) {
+		require_once $autoload;
+	}
 }
 
 $resource = strtolower(trim((string)($_GET['resource'] ?? 'list')));
@@ -82,7 +86,21 @@ $orgHeaderHtml = function(array $org) use ($escape): string {
 	if (trim((string)($org['sim'] ?? '')) !== '') $lines[] = 'Sim: ' . $escape($org['sim']);
 
 	$logo = trim((string)($org['logo'] ?? ''));
-	$logoHtml = $logo !== '' ? '<img src="' . $escape($logo) . '" style="height:48px;max-width:96px;object-fit:contain;">' : '';
+	$logoDataUri = app_pdf_image_data_uri($logo);
+	if ($logoDataUri === '') {
+		foreach ([
+			defined('APP_LOGO2') ? (string)APP_LOGO2 : '',
+			defined('APP_LOGO') ? (string)APP_LOGO : '',
+		] as $fallbackLogo) {
+			$logoDataUri = app_pdf_image_data_uri($fallbackLogo);
+			if ($logoDataUri !== '') {
+				break;
+			}
+		}
+	}
+	$logoHtml = $logoDataUri !== ''
+		? '<img src="' . $escape($logoDataUri) . '" style="height:48px;max-width:96px;object-fit:contain;">'
+		: '';
 
 	$out = '<table width="100%" cellspacing="0" cellpadding="0" style="border-bottom:1px solid #ddd;padding-bottom:8px;margin-bottom:10px">';
 	$out .= '<tr>';
@@ -172,18 +190,21 @@ $sendXlsx = function(string $filename, string $sheetName, array $headers, array 
 };
 
 $sendPdf = function(string $filename, string $title, string $html) {
-	if (!class_exists('Mpdf\\Mpdf')) {
-		throw new \Exception('mPDF library is missing.');
+	if (!class_exists(\Dompdf\Dompdf::class)) {
+		throw new \RuntimeException('Dompdf library is missing.');
 	}
 	while (ob_get_level()) {
 		ob_end_clean();
 	}
-	$mpdf = new \Mpdf\Mpdf(['tempDir' => sys_get_temp_dir()]);
-	$mpdf->SetTitle($title);
-	$mpdf->WriteHTML($html);
-	header('Content-Type: application/pdf');
-	header('Content-Disposition: attachment; filename="' . $filename . '"');
-	$mpdf->Output($filename, 'D');
+	$options = new \Dompdf\Options();
+	$options->setDefaultFont('DejaVu Sans');
+	$options->setIsRemoteEnabled(false);
+	$dompdf = new \Dompdf\Dompdf($options);
+	$dompdf->addInfo('Title', $title);
+	$dompdf->loadHtml($html, 'UTF-8');
+	$dompdf->setPaper('A4');
+	$dompdf->render();
+	$dompdf->stream($filename, ['Attachment' => true]);
 	exit;
 };
 

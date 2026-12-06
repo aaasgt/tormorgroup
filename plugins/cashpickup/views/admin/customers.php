@@ -75,6 +75,8 @@ else:
 		$sessionUserId = (int)($sesUser->id ?? 0);
 	} catch (\Throwable $e) {}
 	$canReviewCustomers = \CashpickupPermissions\is_top_authority($db, $sessionUserId);
+	$isMomoAgent = !$canReviewCustomers
+		&& (user_can('add_cashpickup') || user_can('edit_cashpickup'));
 	$canApproveTransactions = user_can('is_admin')
 		|| \CashpickupPermissions\is_general_manager($db, $sessionUserId)
 		|| \CashpickupPermissions\is_operations_manager($db, $sessionUserId);
@@ -93,28 +95,43 @@ else:
 	$isAjax = (string)($_GET['ajax'] ?? '') === '1';
 	$activeTab = strtolower(trim((string)($_GET['tab'] ?? 'customers')));
 	if (!in_array($activeTab, ['customers', 'new', 'gl', 'crm'], true)
-		|| ($activeTab === 'new' && !$canReviewCustomers)) {
+		|| ($activeTab === 'new' && !$canReviewCustomers && !$isMomoAgent)
+		|| ($activeTab === 'gl' && $isNonPrivileged)) {
 		$activeTab = 'customers';
 	}
-	$totalCustomerCountRows = $db->query(
-		"SELECT COUNT(DISTINCT c.id) AS c
-		 FROM cashpickup_customers c
-		 WHERE c.deleted = 0
-		 AND {$canonicalCustomerCondition}"
-	) ?: [];
-	if ($db->has_error) {
-		throw new \RuntimeException('Unable to load the total customer count.');
+	$totalCustomerCount = 0;
+	if (!$isMomoAgent) {
+		$totalCustomerCountRows = $db->query(
+			"SELECT COUNT(DISTINCT c.id) AS c
+			 FROM cashpickup_customers c
+			 WHERE c.deleted = 0
+			 AND {$canonicalCustomerCondition}"
+		) ?: [];
+		if ($db->has_error) {
+			throw new \RuntimeException('Unable to load the total customer count.');
+		}
+		$totalCustomerCount = (int)($totalCustomerCountRows[0]->c ?? 0);
 	}
-	$totalCustomerCount = (int)($totalCustomerCountRows[0]->c ?? 0);
 	$newCustomerCount = 0;
-	if ($canReviewCustomers) {
+	if ($canReviewCustomers || $isMomoAgent) {
+		$pendingCreatorCondition = '';
+		$newCustomerCountParams = [];
+		if ($isMomoAgent) {
+			$pendingCreatorCondition = ' AND c.created_by = :pending_creator_id';
+			$newCustomerCountParams['pending_creator_id'] = (string)$sessionUserId;
+		}
 		$newCustomerCountRows = $db->query(
 			"SELECT COUNT(DISTINCT c.id) AS c
 			 FROM cashpickup_customers c
-			 WHERE deleted = 0
+			 WHERE c.deleted = 0
 			 AND {$canonicalCustomerCondition}
-			 AND LOWER(COALESCE(approval_status,'approved')) IN ('pending','draft')"
+			 AND LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft')
+			 {$pendingCreatorCondition}",
+			$newCustomerCountParams
 		) ?: [];
+		if ($db->has_error) {
+			throw new \RuntimeException('Unable to load pending customer registrations.');
+		}
 		$newCustomerCount = (int)($newCustomerCountRows[0]->c ?? 0);
 	}
 	$find = trim((string)($_GET['find'] ?? ''));
@@ -191,6 +208,10 @@ else:
 	) customer_balance ON customer_balance.customer_id = c.id";
 	if ($activeTab === 'new') {
 		$conditions[] = "LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft')";
+		if ($isMomoAgent) {
+			$conditions[] = 'c.created_by = :pending_creator_id';
+			$params['pending_creator_id'] = (string)$sessionUserId;
+		}
 	}
 	if ($statusFilter === 'pending') {
 		$conditions[] = "LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft')";
@@ -223,7 +244,10 @@ else:
 		return "(
 			(
 				LOWER(TRIM(COALESCE({$alias}.approval_status,''))) IN ('pending','draft')
-				AND LOWER(TRIM(COALESCE({$alias}.transaction_status,''))) <> 'approved'
+				AND (
+					LOWER(TRIM(COALESCE({$alias}.transaction_status,''))) <> 'approved'
+					OR LOWER(TRIM(COALESCE({$alias}.transaction_side,''))) = 'pay'
+				)
 			)
 			OR (
 				TRIM(COALESCE({$alias}.approval_status,'')) = ''
@@ -262,7 +286,12 @@ else:
 				AND LOWER(TRIM(COALESCE(ca_attention.status,''))) = 'active'
 				AND GREATEST(0, ca_attention.amount - {$attentionAssignmentUsedSql}) > 0.00001
 			))";
-	$workerAttentionCondition = "(EXISTS (
+	$workerAttentionCondition = "(
+		(
+			LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft')
+			AND c.created_by = '{$sessionUserId}'
+		)
+		OR EXISTS (
 			SELECT 1 FROM cashpickups cp_assigned_attention
 			WHERE (cp_assigned_attention.deleted IS NULL OR cp_assigned_attention.deleted = 0)
 			AND cp_assigned_attention.customer_id = c.id
@@ -306,6 +335,9 @@ else:
 			AND GREATEST(0, ca_assigned_attention.amount - {$workerAssignmentUsedSql}) > 0.00001
 		))";
 	$visibleAttentionCondition = $canReviewCustomers ? $attentionCondition : $workerAttentionCondition;
+	if ($isMomoAgent && $activeTab === 'customers') {
+		$conditions[] = $visibleAttentionCondition;
+	}
 	if ($attentionFilter === '1') {
 		$conditions[] = $visibleAttentionCondition;
 	}
@@ -582,7 +614,8 @@ else:
 						&& $transactionStatus === 'pending payout'
 						&& in_array($approval, ['', 'acknowledged', 'approved'], true);
 					$isManagementReview = !$isCreditPayout && (
-						(in_array($approval, ['pending', 'draft'], true) && $transactionStatus !== 'approved')
+						(in_array($approval, ['pending', 'draft'], true)
+							&& ($transactionStatus !== 'approved' || $side === 'pay'))
 						|| ($approval === '' && str_starts_with($transactionStatus, 'pending'))
 					);
 					if (!$isCreditPayout && !$isManagementReview) {
@@ -621,7 +654,7 @@ else:
 		}
 
 		// Populate overall metrics for the Customers tab (general ledger + credit overview)
-		if ($activeTab === 'customers') {
+		if ($activeTab === 'customers' && !$isMomoAgent) {
 			try {
 				$ledgerFilters = [
 					'find' => $find,
@@ -658,6 +691,12 @@ else:
 					'approver_id' => $customerApproverId,
 					'action' => 'approve_customer',
 				];
+			} elseif ($isMomoAgent && $needsReview && (int)($customer->created_by ?? 0) === $sessionUserId) {
+				$items[] = [
+					'task' => 'Your customer registration is awaiting management review.',
+					'assignee' => 'Management review',
+					'action' => 'status_only',
+				];
 			}
 
 			foreach ($pendingTaskSummaries[$customerId] ?? [] as $pendingTask) {
@@ -683,6 +722,10 @@ else:
 						|| ($canApproveTransactions
 							&& (int)($pendingTask['approver_id'] ?? 0) <= 0
 							&& !empty($pendingTask['is_management_review'])),
+					'can_approve' => $canApproveTransactions
+						&& ($isAssignedApprover
+							|| ((int)($pendingTask['approver_id'] ?? 0) <= 0
+								&& !empty($pendingTask['is_management_review']))),
 					'transaction_id' => (int)$pendingTask['id'],
 				];
 			}
@@ -868,8 +911,30 @@ else:
 						<?php elseif(($item['action'] ?? '') === 'review_transaction'
 							&& !empty($item['can_review'])
 							&& (int)($item['transaction_id'] ?? 0) > 0): ?>
-							<a class="btn btn-sm btn-outline-primary" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=esc((string)$item['transaction_id'])?>">
-								<i class="fa fa-eye me-1" aria-hidden="true"></i>Review transaction
+							<?php $transactionId = (int)$item['transaction_id']; ?>
+							<?php if(!empty($item['can_approve'])): ?>
+								<form method="post" action="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/approve/<?=$transactionId?>" class="d-inline">
+									<?=csrf()?>
+									<input type="hidden" name="customer_id" value="<?=$customerId?>">
+									<button class="btn btn-sm btn-success" type="submit" title="Approve this transaction">
+										<i class="fa fa-check me-1" aria-hidden="true"></i>Approve
+									</button>
+								</form>
+								<button class="btn btn-sm btn-outline-danger" type="button" title="Reject this transaction"
+									data-cashpickup-reject data-deny-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=$transactionId?>"
+									data-transaction-id="<?=$transactionId?>" data-customer-id="<?=$customerId?>">
+									<i class="fa fa-times me-1" aria-hidden="true"></i>Reject
+								</button>
+							<?php endif; ?>
+							<?php if(user_can('is_admin')): ?>
+								<button class="btn btn-sm btn-outline-danger" type="button" title="Cancel this transaction"
+									data-cashpickup-cancel data-cancel-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/cancel/<?=$transactionId?>"
+									data-transaction-id="<?=$transactionId?>">
+									<i class="fa fa-ban me-1" aria-hidden="true"></i>Cancel
+								</button>
+							<?php endif; ?>
+							<a class="btn btn-sm btn-outline-primary" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$transactionId?>">
+								<i class="fa fa-eye me-1" aria-hidden="true"></i>Details
 							</a>
 						<?php elseif(($item['action'] ?? '') === 'pay_assigned' && $canWithdrawCustomerPayout && (int)($item['user_id'] ?? 0) === $sessionUserId): ?>
 							<a class="btn btn-sm btn-warning" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/customer/<?=$customerId?>#withdraw-section">
@@ -890,7 +955,7 @@ else:
 		</div>
 		<?php
 	};
-	$renderResults = function() use ($rows, $metrics, $creditMetrics, $totalRows, $limit, $pager, $admin_route, $plugin_route, $canReviewCustomers, $isNonPrivileged, $activeTab, $newCustomerCount, $attentionByCustomer, $renderAttentionCard) {
+	$renderResults = function() use ($rows, $metrics, $creditMetrics, $totalRows, $limit, $pager, $admin_route, $plugin_route, $canReviewCustomers, $isNonPrivileged, $isMomoAgent, $activeTab, $newCustomerCount, $attentionByCustomer, $renderAttentionCard) {
 		$totalPages = (int)ceil(((float)$totalRows) / max(1, (int)$limit));
 		?>
 		<?php if ($activeTab === 'new'): ?>
@@ -899,11 +964,12 @@ else:
 					<i class="fa-solid fa-user-clock"></i>
 				</div>
 				<div class="min-w-0">
-					<div class="fw-semibold">Review new customer registrations</div>
+					<div class="fw-semibold"><?=$isMomoAgent ? 'Your new customer registrations' : 'Review new customer registrations'?></div>
 					<div class="small text-body-secondary"><?=$newCustomerCount?> awaiting approval. Approved or denied registrations leave this queue.</div>
 				</div>
 			</div>
 		<?php else: ?>
+		<?php if (!$isMomoAgent): ?>
 		<details class="card border-0 shadow-sm mb-3 cashpickup-metrics-details">
 			<summary class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
 				<span>
@@ -974,6 +1040,9 @@ else:
 		</div>
 			</div>
 		</details>
+		<?php else: ?>
+			<div class="alert alert-info py-2 mb-3">Showing customers with tasks assigned to you or registrations you submitted that are awaiting review.</div>
+		<?php endif; ?>
 		<?php endif; ?>
 
 		<div class="card border-0 shadow-sm">
@@ -1856,8 +1925,8 @@ else:
 
 <div class="d-flex align-items-center justify-content-between mb-3 cashpickup-customers-header">
 	<div>
-		<h4 class="mb-0" id="cashpickupCustomersHeading" data-default-text="<?=esc($isNonPrivileged ? 'Customers' : 'Customer Ledger')?>"><?=$activeTab === 'new' ? 'New customer approvals' : ($isNonPrivileged ? 'Customers' : 'Customer Ledger')?></h4>
-		<small class="text-muted" id="cashpickupCustomersDescription" data-default-text="<?=esc($canWithdrawCustomerPayout ? 'All customer accounts; agents can withdraw from available balances.' : ($isNonPrivileged ? 'All customer accounts.' : 'Cash pickup customer profiles and transaction history'))?>"><?=$activeTab === 'new' ? 'Review new registrations and approve or deny access.' : ($canWithdrawCustomerPayout ? 'All customer accounts; agents can withdraw from available balances.' : ($isNonPrivileged ? 'All customer accounts.' : 'Cash pickup customer profiles and transaction history'))?></small>
+		<h4 class="mb-0" id="cashpickupCustomersHeading" data-default-text="<?=esc($isMomoAgent ? 'Customers requiring your attention' : ($isNonPrivileged ? 'Customers' : 'Customer Ledger'))?>"><?=$activeTab === 'new' ? ($isMomoAgent ? 'My new customer registrations' : 'New customer approvals') : ($isMomoAgent ? 'Customers requiring your attention' : ($isNonPrivileged ? 'Customers' : 'Customer Ledger'))?></h4>
+		<small class="text-muted" id="cashpickupCustomersDescription" data-default-text="<?=esc($isMomoAgent ? 'Only customers with tasks assigned to you or your own pending registrations.' : ($canWithdrawCustomerPayout ? 'All customer accounts; agents can withdraw from available balances.' : ($isNonPrivileged ? 'All customer accounts.' : 'Cash pickup customer profiles and transaction history')))?>"><?=$activeTab === 'new' ? ($isMomoAgent ? 'Track registrations you submitted while they await approval.' : 'Review new registrations and approve or deny access.') : ($isMomoAgent ? 'Only customers with tasks assigned to you or your own pending registrations.' : ($canWithdrawCustomerPayout ? 'All customer accounts; agents can withdraw from available balances.' : ($isNonPrivileged ? 'All customer accounts.' : 'Cash pickup customer profiles and transaction history')))?></small>
 		<div id="crmFilterSummary" class="small text-body-secondary mt-1"></div>
 	</div>
 	<div class="cashpickup-customers-header-actions">
@@ -1883,7 +1952,7 @@ else:
 	<li class="nav-item" role="presentation">
 		<button class="nav-link <?=$activeTab === 'customers' ? 'active' : ''?>" type="button" data-cashpickup-tab="customers"><?=$isNonPrivileged ? 'Customers' : 'Customers Ledger'?></button>
 	</li>
-	<?php if($canReviewCustomers): ?>
+	<?php if($canReviewCustomers || $isMomoAgent): ?>
 	<li class="nav-item" role="presentation">
 		<button class="nav-link <?=$activeTab === 'new' ? 'active' : ''?>" type="button" data-cashpickup-tab="new">
 			New customers
@@ -2009,6 +2078,13 @@ else:
 		}
 	?>
 </div>
+
+<?php if($canApproveTransactions): ?>
+	<?php require plugin_path('views/admin/reject-modal.php'); ?>
+<?php endif; ?>
+<?php if(user_can('is_admin')): ?>
+	<?php require plugin_path('views/admin/cancel-modal.php'); ?>
+<?php endif; ?>
 
 <script>
 	(function(){

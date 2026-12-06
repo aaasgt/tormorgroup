@@ -56,6 +56,11 @@ if (empty($row)) {
 	message_fail('Record not found');
 	redirect($denyReturnPath);
 }
+if ((string)($postdata['return_to_withdraw'] ?? '') === '1'
+	&& strtolower(trim((string)($row->source ?? ''))) === 'customer_withdrawal'
+	&& (int)($row->customer_id ?? 0) > 0) {
+	$denyReturnPath = $admin_route.'/'.$plugin_route.'/customer/'.(int)$row->customer_id.'#withdraw-section';
+}
 $parentReceiveId = (int)($postdata['parent_receive_id'] ?? 0);
 if ((string)($postdata['return_to_parent'] ?? '') === '1'
 	&& strtolower(trim((string)($row->transaction_side ?? ''))) === 'pay'
