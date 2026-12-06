@@ -18,6 +18,8 @@
 		$isAjax = $isAjax ?? false;
 		$perPage = $perPage ?? 10;
 		$statusVal = strtolower(trim((string)old_value('status','all','get')));
+		$activeView = strtolower(trim((string)($quickView ?? old_value('view', 'all', 'get'))));
+		$viewCounts = $viewCounts ?? [];
 		$onlineCount = count($onlineUserRows ?? []);
 	?>
 
@@ -86,6 +88,10 @@
     .tickets-page .pagination { gap:.25rem; }
     .tickets-page .page-link { border-radius:.45rem!important; }
     .tickets-page .ticket-mobile-details { white-space:normal; }
+    .tickets-page .tickets-quick-views { display:flex; flex-wrap:nowrap; gap:.5rem; overflow-x:auto; padding:.1rem 0 .75rem; }
+    .tickets-page .tickets-quick-views .btn { flex:0 0 auto; }
+    .tickets-page .tickets-quick-views .btn[aria-pressed="true"] { border-color:var(--bs-primary); color:var(--bs-primary); background:rgba(13,110,253,.08); }
+    .tickets-page .tickets-advanced-filters summary { cursor:pointer; }
     @media (max-width: 900px) {
         .tickets-page .large-screen { display:none; }
         .tickets-page .reversal-toolbar { align-items:stretch!important; }
@@ -166,6 +172,24 @@
 		</div>
 	</div>
 
+	<nav class="tickets-quick-views" aria-label="Ticket filters">
+		<?php
+			$quickViews = [
+				'all' => ['All tickets', (int)($viewCounts['all'] ?? 0)],
+				'assigned' => ['Assigned to me', (int)($viewCounts['assigned'] ?? 0)],
+				'created' => ['Created by me', (int)($viewCounts['created'] ?? 0)],
+				'needs_reply' => ['Needs my reply', (int)($viewCounts['needs_reply'] ?? 0)],
+				'unseen' => ['Unseen', (int)($viewCounts['unseen'] ?? 0)],
+			];
+		?>
+		<?php foreach($quickViews as $viewKey => [$viewLabel, $viewCount]): ?>
+			<button class="btn btn-sm btn-outline-secondary rounded-pill" type="button" data-ticket-view="<?=$viewKey?>"
+				aria-pressed="<?=$activeView === $viewKey ? 'true' : 'false'?>">
+				<?=$viewLabel?> <span class="badge rounded-pill text-bg-light"><?=$viewCount?></span>
+			</button>
+		<?php endforeach; ?>
+	</nav>
+
 	<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3 reversal-toolbar">
 		<div class="d-flex flex-wrap gap-2 align-items-center">
 			<form class="input-group" id="tickets-search-form">
@@ -181,24 +205,29 @@
 					<option value="closed" <?=$statusVal==='closed'?'selected':''?>>Closed</option>
 				</select>
 			</div>
-			<div class="input-group" style="width: 170px;">
-				<span class="input-group-text">From</span>
-				<input type="date" class="form-control" id="tickets-filter-date-from" name="date_from" value="<?=old_value('date_from','','get')?>">
-			</div>
-			<div class="input-group" style="width: 170px;">
-				<span class="input-group-text">To</span>
-				<input type="date" class="form-control" id="tickets-filter-date-to" name="date_to" value="<?=old_value('date_to','','get')?>">
-			</div>
-			<div class="input-group" style="width: 170px;">
-				<span class="input-group-text">Show</span>
-				<select class="form-select" id="tickets-per-page" name="per_page">
-					<option value="10" <?=$perPage==10?'selected':''?>>10</option>
-					<option value="25" <?=$perPage==25?'selected':''?>>25</option>
-					<option value="50" <?=$perPage==50?'selected':''?>>50</option>
-					<option value="100" <?=$perPage==100?'selected':''?>>100</option>
-				</select>
-			</div>
 			<button class="btn btn-outline-secondary" type="button" id="tickets-reset-filters">Reset</button>
+			<details class="tickets-advanced-filters">
+				<summary class="btn btn-outline-secondary">More filters</summary>
+				<div class="d-flex flex-wrap gap-2 mt-2">
+					<label class="input-group" style="width: 170px;">
+						<span class="input-group-text">From</span>
+						<input type="date" class="form-control" id="tickets-filter-date-from" name="date_from" value="<?=old_value('date_from','','get')?>" aria-label="From date">
+					</label>
+					<label class="input-group" style="width: 170px;">
+						<span class="input-group-text">To</span>
+						<input type="date" class="form-control" id="tickets-filter-date-to" name="date_to" value="<?=old_value('date_to','','get')?>" aria-label="To date">
+					</label>
+					<label class="input-group" style="width: 170px;">
+						<span class="input-group-text">Show</span>
+						<select class="form-select" id="tickets-per-page" name="per_page" aria-label="Tickets per page">
+							<option value="10" <?=$perPage==10?'selected':''?>>10</option>
+							<option value="25" <?=$perPage==25?'selected':''?>>25</option>
+							<option value="50" <?=$perPage==50?'selected':''?>>50</option>
+							<option value="100" <?=$perPage==100?'selected':''?>>100</option>
+						</select>
+					</label>
+				</div>
+			</details>
 		</div>
 	</div>
 
@@ -443,6 +472,7 @@
 			const fetchAndReplace = async (u) => {
 				try {
 					const res = await fetch(u.toString(), { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+					if (!res.ok) throw new Error('Ticket filter request failed with status ' + res.status);
 					const html = await res.text();
 					const tmp = document.createElement('div');
 					tmp.innerHTML = html;
@@ -450,20 +480,26 @@
 					if (root) {
 						const currentToolbar = document.querySelector('.reversal-toolbar');
 						const currentMetrics = document.querySelector('.ticket-metrics');
+						const currentQuickViews = document.querySelector('.tickets-quick-views');
 						const currentTable = document.getElementById('tickets-table-container');
 						const currentPager = document.getElementById('tickets-pager');
 						const newToolbar = root.querySelector('.reversal-toolbar');
 						const newMetrics = root.querySelector('.ticket-metrics');
+						const newQuickViews = root.querySelector('.tickets-quick-views');
 						const newTable = root.querySelector('#tickets-table-container');
 						const newPager = root.querySelector('#tickets-pager');
 						if (currentToolbar && newToolbar) currentToolbar.replaceWith(newToolbar);
 						if (currentMetrics && newMetrics) currentMetrics.replaceWith(newMetrics);
+						if (currentQuickViews && newQuickViews) currentQuickViews.replaceWith(newQuickViews);
 						if (currentTable && newTable) currentTable.replaceWith(newTable);
 						if (currentPager && newPager) currentPager.replaceWith(newPager);
 						setHistory(u);
 						renderPager();
+					} else {
+						throw new Error('Ticket filter response did not contain the ticket list.');
 					}
-				} catch (e) {
+				} catch (error) {
+					console.error('Unable to apply ticket filters:', error);
 					const h = new URL(u.toString());
 					h.searchParams.delete('ajax');
 					window.location.href = h.toString();
@@ -471,6 +507,11 @@
 			};
 
 			document.addEventListener('click', function(e){
+				const quickView = e.target.closest('[data-ticket-view]');
+				if (quickView) {
+					fetchAndReplace(buildUrl({ view: quickView.dataset.ticketView, page: 1 }));
+					return;
+				}
 				const a = e.target.closest('#tickets-pager .page-link');
 				if (!a) return;
 				const page = a.getAttribute('data-page');
@@ -508,7 +549,7 @@
 				const btn = e.target.closest('#tickets-reset-filters');
 				if (!btn) return;
 				e.preventDefault();
-				const u = buildUrl({ find: null, status: null, date_from: null, date_to: null, page: 1 });
+				const u = buildUrl({ find: null, status: null, date_from: null, date_to: null, view: 'all', page: 1 });
 				fetchAndReplace(u);
 			});
 

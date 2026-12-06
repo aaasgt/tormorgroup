@@ -1551,14 +1551,11 @@
         const ticketRows = document.querySelectorAll('.ticket-row');
         ticketRows.forEach(row => {
             row.addEventListener('click', function(event) {
-                event.preventDefault();
-                ticketRows.forEach(r => r.classList.remove('active'));
-                this.classList.add('active');
-                localStorage.setItem('activeTicketId', this.dataset.id);
                 const link = this.querySelector('a');
-                if (typeof window.__ticketsLoadTicketChat === 'function') {
-                    window.__ticketsLoadTicketChat(this.dataset.id, link ? link.href : '');
-                }
+                if (!link) return;
+                event.preventDefault();
+                localStorage.setItem('activeTicketId', this.dataset.id);
+                window.location.assign(link.href);
             });
         });
         highlightActiveTicketRow(false);
@@ -1885,20 +1882,11 @@
         const ticketRows = document.querySelectorAll('.ticket-row');
         ticketRows.forEach(row => {
             row.addEventListener('click', function(event) {
-                event.preventDefault();
-                // Remove active class from all rows
-                ticketRows.forEach(r => r.classList.remove('active'));
-                // Add active class to the clicked row
-                this.classList.add('active');
-
-                // Store the active ticket ID in localStorage
-                localStorage.setItem('activeTicketId', this.dataset.id);
-
-                // Allow navigation to the ticket view page
                 const link = this.querySelector('a');
-                if (typeof window.__ticketsLoadTicketChat === 'function') {
-                    window.__ticketsLoadTicketChat(this.dataset.id, link ? link.href : '');
-                }
+                if (!link) return;
+                event.preventDefault();
+                localStorage.setItem('activeTicketId', this.dataset.id);
+                window.location.assign(link.href);
             });
         });
 

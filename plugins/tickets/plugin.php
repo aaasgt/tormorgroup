@@ -957,6 +957,104 @@ add_action('basic-admin_main_content',function(){
 				$params['date_to'] = $dateTo;
 			}
 
+			$baseExtraWhere = $extraWhere;
+			$currentUserId = (int)$user_id;
+			$assignedToMeSql = "(m.assigned = {$currentUserId} OR EXISTS (
+				SELECT 1 FROM ticket_recipients tr_quick_assigned
+				WHERE tr_quick_assigned.ticket_id = m.id
+				AND tr_quick_assigned.user_id = {$currentUserId}
+			))";
+			$needsMyReplySql = "(
+				(m.created_by = {$currentUserId} OR {$assignedToMeSql})
+				AND LOWER(COALESCE(m.status,'')) <> 'closed'
+				AND (
+					(
+						NOT EXISTS (
+							SELECT 1 FROM ticket_responses any_response
+							WHERE any_response.ticket_id = m.id
+						)
+						AND m.created_by <> {$currentUserId}
+					)
+					OR EXISTS (
+						SELECT 1 FROM ticket_responses latest_response
+						WHERE latest_response.ticket_id = m.id
+						AND latest_response.created_by <> {$currentUserId}
+						AND NOT EXISTS (
+							SELECT 1 FROM ticket_responses newer_response
+							WHERE newer_response.ticket_id = m.id
+							AND (
+								newer_response.date_created > latest_response.date_created
+								OR (
+									newer_response.date_created = latest_response.date_created
+									AND newer_response.id > latest_response.id
+								)
+							)
+						)
+					)
+				)
+			)";
+			$unseenByMeSql = "(
+				(m.created_by = {$currentUserId} OR {$assignedToMeSql})
+				AND EXISTS (
+					SELECT 1 FROM ticket_responses unseen_response
+					WHERE unseen_response.ticket_id = m.id
+					AND unseen_response.seen = 0
+					AND unseen_response.created_by <> {$currentUserId}
+				)
+			)";
+			$quickView = strtolower(trim((string)($_GET['view'] ?? 'all')));
+			$allowedQuickViews = ['all', 'assigned', 'created', 'needs_reply', 'unseen'];
+			if (!in_array($quickView, $allowedQuickViews, true)) {
+				$quickView = 'all';
+			}
+			$viewCounts = [
+				'all' => 0,
+				'assigned' => 0,
+				'created' => 0,
+				'needs_reply' => 0,
+				'unseen' => 0,
+			];
+			try {
+				$ticket::$query_id = 'tickets-metrics';
+				$viewCountRows = $ticket->query("
+					SELECT
+						COUNT(DISTINCT m.id) AS all_count,
+						COUNT(DISTINCT CASE WHEN {$assignedToMeSql} THEN m.id END) AS assigned_count,
+						COUNT(DISTINCT CASE WHEN m.created_by = {$currentUserId} THEN m.id END) AS created_count,
+						COUNT(DISTINCT CASE WHEN {$needsMyReplySql} THEN m.id END) AS needs_reply_count,
+						COUNT(DISTINCT CASE WHEN {$unseenByMeSql} THEN m.id END) AS unseen_count
+					FROM tickets AS m
+					LEFT JOIN users AS u ON m.created_by = u.id
+					LEFT JOIN users AS u_assigned ON m.assigned = u_assigned.id
+					$permissionWhere
+					$baseExtraWhere
+				", $params) ?: [];
+				if (!empty($viewCountRows)) {
+					$viewCounts = [
+						'all' => (int)($viewCountRows[0]->all_count ?? 0),
+						'assigned' => (int)($viewCountRows[0]->assigned_count ?? 0),
+						'created' => (int)($viewCountRows[0]->created_count ?? 0),
+						'needs_reply' => (int)($viewCountRows[0]->needs_reply_count ?? 0),
+						'unseen' => (int)($viewCountRows[0]->unseen_count ?? 0),
+					];
+				}
+				$ticket::$query_id = 'get-user';
+			} catch (\Throwable $e) {
+				$ticket::$query_id = 'get-user';
+				error_log('[tickets] Unable to load inbox filter counts: ' . $e->getMessage());
+			}
+
+			$quickViewSql = match ($quickView) {
+				'assigned' => $assignedToMeSql,
+				'created' => "m.created_by = {$currentUserId}",
+				'needs_reply' => $needsMyReplySql,
+				'unseen' => $unseenByMeSql,
+				default => '',
+			};
+			if ($quickViewSql !== '') {
+				$extraWhere .= ($extraWhere === '' ? ' WHERE ' : ' AND ') . $quickViewSql;
+			}
+
 			$metrics = [
 				'total_count' => 0,
 				'unseen_total' => 0,
