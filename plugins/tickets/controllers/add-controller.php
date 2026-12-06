@@ -63,6 +63,8 @@
 		{
 			$postdata['date_created'] = date("Y-m-d H:i:s");	
 			$postdata['id'] = time();
+			$postdata['priority'] = strtolower(trim((string)($postdata['priority'] ?? 'normal')));
+			$postdata['due_date'] = trim((string)($postdata['due_date'] ?? '')) ?: null;
 
 			$username = trim((string)($session->first_name ?? '') . ' ' . (string)($session->last_name ?? ''));
 			$username = $username !== '' ? $username : 'User #' . $user_id;
@@ -82,6 +84,7 @@
 					throw new \RuntimeException('Unable to create the ticket.');
 				}
 				tickets_sync_ticket_recipients((int)$postdata['id'], $recipientIds, $db);
+				tickets_record_activity((int)$postdata['id'], $user_id, 'created', 'Ticket created', $db);
 				if(!$db->commit()){
 					throw new \RuntimeException('Unable to save ticket recipients.');
 				}

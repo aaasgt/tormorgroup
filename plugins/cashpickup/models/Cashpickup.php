@@ -214,6 +214,7 @@ class Cashpickup extends Model
 			}
 
 			$pm = strtolower(trim((string)($data['payment_method'] ?? '')));
+			$isTransferPayout = in_array($pm, ['transfer', 'transfer_telcos', 'transfer_bank'], true);
 			if ($pm === '') {
 				$this->errors['payment_method'] = 'Payment method is required';
 			}
@@ -223,11 +224,11 @@ class Cashpickup extends Model
 			}
 
 			if (trim((string)($data['idcard_photo'] ?? '')) === '') {
-				$this->errors['idcard_photo'] = ($pm === 'transfer')
+				$this->errors['idcard_photo'] = $isTransferPayout
 					? 'Transfer receipt is required'
 					: 'ID Card photo is required';
 			}
-			if ($pm !== 'transfer' && trim((string)($data['customer_photo'] ?? '')) === '') {
+			if (!$isTransferPayout && trim((string)($data['customer_photo'] ?? '')) === '') {
 				$this->errors['customer_photo'] = 'Customer photo is required';
 			}
 		}

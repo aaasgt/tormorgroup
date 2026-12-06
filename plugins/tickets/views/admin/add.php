@@ -744,3 +744,21 @@
 		Access denied. You don’t have permission for this action.
 	</div>
 <?php endif ?>
+
+<div class="row g-3 mb-4">
+	<div class="col-sm-6">
+		<div class="form-label">Priority</div>
+		<div class="ticket-choice-group" role="radiogroup" aria-label="Ticket priority">
+			<?php foreach(['low' => ['Low', 'fa-arrow-down'], 'normal' => ['Normal', 'fa-minus'], 'high' => ['High', 'fa-arrow-up'], 'urgent' => ['Urgent', 'fa-bolt']] as $priorityValue => [$priorityLabel, $priorityIcon]): ?>
+				<label class="ticket-choice">
+					<input class="ticket-choice-input" type="radio" name="priority" value="<?=$priorityValue?>" <?=old_value('priority', 'normal') === $priorityValue ? 'checked' : ''?> required>
+					<span class="ticket-choice-badge"><i class="fa-solid <?=$priorityIcon?>" aria-hidden="true"></i><?=$priorityLabel?></span>
+				</label>
+			<?php endforeach ?>
+		</div>
+	</div>
+	<div class="col-sm-6">
+		<label class="form-label" for="ticketDueDate">Due date <span class="text-muted fw-normal">(optional)</span></label>
+		<input class="form-control" type="date" id="ticketDueDate" name="due_date" value="<?=esc((string)old_value('due_date', ''))?>">
+	</div>
+</div>

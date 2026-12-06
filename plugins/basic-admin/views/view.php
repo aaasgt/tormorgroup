@@ -4419,7 +4419,7 @@
 
     // Retrieve the stored sidebar state from localStorage and apply it
     const isSidebarMinimized = localStorage.getItem('sidebarMinimized') === 'true';
-    if (isSidebarMinimized) {
+    if (isSidebarMinimized) {ou
       sidebar.classList.add('minimized');
       mainBody.classList.add('maximized');
     }

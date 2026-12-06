@@ -101,6 +101,8 @@ if(!empty($row))
 			}
 
 			$postdata['updated_by'] = $user_id;
+			$postdata['priority'] = strtolower(trim((string)($postdata['priority'] ?? 'normal')));
+			$postdata['due_date'] = trim((string)($postdata['due_date'] ?? '')) ?: null;
 
 			try {
 				$db = new \Core\Database;
@@ -112,6 +114,41 @@ if(!empty($row))
 					throw new \RuntimeException('Unable to update ticket details.');
 				}
 				tickets_sync_ticket_recipients((int)$row->id, $recipientIds, $db);
+				$activityDetails = [];
+				if ((string)($row->status ?? '') !== (string)($postdata['status'] ?? '')) {
+					$activityDetails[] = 'Status changed to ' . (string)$postdata['status'];
+				}
+				if (strtolower((string)($row->priority ?? 'normal')) !== (string)$postdata['priority']) {
+					$activityDetails[] = 'Priority changed to ' . ucfirst((string)$postdata['priority']);
+				}
+				if ((string)($row->due_date ?? '') !== (string)($postdata['due_date'] ?? '')) {
+					$activityDetails[] = !empty($postdata['due_date'])
+						? 'Due date set to ' . (string)$postdata['due_date']
+						: 'Due date cleared';
+				}
+				if ((string)($row->subject ?? '') !== (string)($postdata['subject'] ?? '')) {
+					$activityDetails[] = 'Subject updated';
+				}
+				if ((string)($row->description ?? '') !== (string)($postdata['description'] ?? '')) {
+					$activityDetails[] = 'Description updated';
+				}
+				$previousRecipientIds = $currentRecipientIds;
+				sort($previousRecipientIds);
+				$updatedRecipientIds = $recipientIds;
+				sort($updatedRecipientIds);
+				if ($previousRecipientIds !== $updatedRecipientIds) {
+					$activityDetails[] = 'Assignees updated';
+				}
+				if (empty($activityDetails)) {
+					$activityDetails[] = 'Ticket details saved';
+				}
+				tickets_record_activity(
+					(int)$row->id,
+					(int)$user_id,
+					'updated',
+					implode('; ', $activityDetails),
+					$db
+				);
 				if (!$db->commit()) {
 					throw new \RuntimeException('Unable to save ticket recipients.');
 				}

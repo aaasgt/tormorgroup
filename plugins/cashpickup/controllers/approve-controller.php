@@ -3,6 +3,7 @@
 $cashpickup = new \Cashpickups\Cashpickup;
 require_once plugin_path('helpers/permissions.php');
 require_once plugin_path('helpers/customer-ledger.php');
+require_once plugin_path('helpers/transfer-allocation.php');
 
 $session = get_session();
 $actorId = (int)($session->id ?? 0);
@@ -241,6 +242,37 @@ if ($side === 'pay' && $prevApproval !== 'approved') {
 				$notifyApprovalEvent('denied', 'Review the overage denial and correct the payout amount if needed.', $sysReason);
 				message_fail('Payout denied automatically: would exceed receive total');
 				redirect($approvalReturnPath);
+			}
+			if (strtolower(trim((string)($row->credit_mode ?? ''))) === 'credit') {
+				$payoutUserId = (int)($row->assigned_user_id ?? 0);
+				if ($payoutUserId <= 0) {
+					$payoutUserId = (int)($row->created_by ?? 0);
+				}
+				$assignedRemaining = $payoutUserId > 0
+					? \CashpickupTransferAllocation\get_transfer_remaining_amount($dbCheck, $receiveId, $payoutUserId, $id)
+					: 0.0;
+				if ($payoutUserId <= 0 || $assignedRemaining + 0.00001 < $thisAmt) {
+					$sysReason = 'System denied: approving this payout would exceed the assigned credit amount. Assigned remaining: '
+						. number_format((float)$assignedRemaining, 2)
+						. ', this payout: ' . number_format((float)$thisAmt, 2) . '.';
+					$cashpickup->update($id, [
+						'approval_status' => 'denied',
+						'denial_reason' => $sysReason,
+						'updated_by' => $actorId,
+						'date_updated' => date('Y-m-d H:i:s'),
+					]);
+					if ($cashpickup->has_error) {
+						throw new \RuntimeException('Unable to record the assigned-credit overage denial.');
+					}
+					\CashpickupActivity\record(
+						'denied',
+						$actorId,
+						'Cashpickup payout #' . $id . ' automatically denied because it exceeded the assigned credit amount.'
+					);
+					$notifyApprovalEvent('denied', 'Review the assigned-credit overage denial. The payout was not approved.', $sysReason);
+					message_fail('Payout denied automatically: would exceed the amount assigned to this agent');
+					redirect($approvalReturnPath);
+				}
 			}
 		} catch (\Throwable $e) {
 			error_log('[cashpickup] Payout receive validation failed for row ' . $id . ': ' . $e->getMessage());

@@ -18,7 +18,6 @@
 	$customer = !empty($customerRows) ? $customerRows[0] : null;
 
 	$eligibleAgents = [];
-	$creditApprovers = [];
 	$regularBalance = 0.0;
 	$creditMetrics = [
 		'total_credit_given' => 0.0,
@@ -28,9 +27,6 @@
 
 	if (!empty($customer)) {
 		try {
-			require_once plugin_path('helpers/permissions.php');
-			$approvalSession = get_session();
-			$creditApprovers = \CashpickupPermissions\eligible_approvers($db, (int)($approvalSession->id ?? 0));
 			$paidOutExpr = "(CASE
 				WHEN LOWER(transaction_side) = 'pay'
 					AND " . \CashpickupLedger\normalized_cashpickup_credit_mode_sql() . " <> 'credit'
@@ -190,24 +186,6 @@
 						<small class="text-danger"><?=$errors['assign_to_user_id']?></small>
 					<?php endif; ?>
 				</div>
-				<?php if (!user_can('is_admin')): ?>
-					<div class="col-12 col-md-6">
-						<label class="form-label">Assign higher-role approver to acknowledge</label>
-						<select name="approval_assigned_to" class="form-select" required>
-							<option value="">---Select a higher-role approver---</option>
-							<?php foreach ($creditApprovers as $approver): ?>
-								<?php $approverName = trim($approver->first_name . ' ' . $approver->last_name); ?>
-								<option value="<?=esc((string)$approver->id)?>" <?=((string)old_value('approval_assigned_to') === (string)$approver->id) ? 'selected' : ''?>>
-									<?=esc(($approverName !== '' ? $approverName : ('User #' . $approver->id)) . ' - ' . $approver->role_label)?>
-								</option>
-							<?php endforeach; ?>
-						</select>
-						<?php if(!empty($errors['approval_assigned_to'])): ?>
-							<small class="text-danger"><?=$errors['approval_assigned_to']?></small>
-						<?php endif; ?>
-					</div>
-				<?php endif; ?>
-
 				<div class="col-12 col-md-3">
 					<label class="form-label">Credit amount</label>
 					<div class="input-group">

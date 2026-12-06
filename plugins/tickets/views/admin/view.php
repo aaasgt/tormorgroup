@@ -593,6 +593,51 @@
             white-space: pre-line;
         }
 
+        .ticket-detail-page .ticket-conversation-tools {
+            display:flex;
+            align-items:center;
+            gap:.65rem;
+            margin:0 0 .75rem;
+        }
+
+        .ticket-detail-page .ticket-unread-divider {
+            display:flex;
+            align-items:center;
+            gap:.65rem;
+            margin:1rem 0;
+            color:var(--bs-primary);
+            font-size:.75rem;
+            font-weight:700;
+        }
+
+        .ticket-detail-page .ticket-unread-divider::before,
+        .ticket-detail-page .ticket-unread-divider::after {
+            content:"";
+            flex:1;
+            height:1px;
+            background:rgba(13,110,253,.28);
+        }
+
+        .ticket-detail-page #ticketUploadProgress {
+            height:.3rem;
+            transition:width .15s ease;
+        }
+
+        .ticket-detail-page .ticket-activity-list {
+            display:grid;
+            gap:.65rem;
+            margin:0;
+            padding:0;
+            list-style:none;
+        }
+
+        .ticket-detail-page .ticket-activity-list li {
+            padding:.65rem .75rem;
+            border:1px solid var(--bs-border-color);
+            border-radius:.6rem;
+            background:var(--bs-tertiary-bg);
+        }
+
         .ticket-image-modal {
             position: fixed;
             inset: 0;
@@ -829,7 +874,12 @@
             <div class="col-lg-9 col-md-8 col-sm-12 card p-1 chat-area">
                 <div class="card-header" id="ticketChatHeader">
                     <div id="message-container row alert alert-success" style="display: none; color: green;"></div>
+                    <div class="visually-hidden" id="ticketChatLoadStatus" role="status" aria-live="polite"></div>
                     <div class="ticket-header-subject" id="ticketHeaderSubject"><?=esc($row->subject ?? '')?></div>
+                    <div class="small text-muted" id="ticketPlanningMeta">
+                        <?=esc(ucfirst((string)($row->priority ?? 'normal')))?> priority
+                        <?php if (!empty($row->due_date)): ?> | due <?=esc(get_date_time($row->due_date))?><?php endif ?>
+                    </div>
                     <div class="ticket-header-meta">
                         <!-- Toggle Button -->
                         <button class="toggle-btn" onclick="toggleLeftPanel()">
@@ -870,6 +920,16 @@
                     </div>
                 </div>
                 <div class="card-body">
+                    <div class="ticket-conversation-tools">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></span>
+                            <input type="search" class="form-control" id="ticketConversationSearch" placeholder="Find in this conversation" aria-label="Search this conversation">
+                            <button class="btn btn-outline-secondary" type="button" id="ticketConversationSearchClear" aria-label="Clear conversation search" hidden>
+                                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <small class="text-muted text-nowrap" id="ticketConversationSearchCount" role="status" aria-live="polite"></small>
+                    </div>
                     <div class="ticket-message-list">
                         <div class="alert original-message" id="ticketOriginalMessage">
                             <strong class="py-2">
@@ -883,15 +943,21 @@
                             </div>
                         </div>
                         <?php if (!empty($responses)): ?>
+                            <?php $unreadDividerShown = false; ?>
                             <?php foreach ($responses as $response): ?>
                                 <?php
                                 $isMyReply = (int) $response->created_by === (int) $user_id;
+                                $isUnreadForUser = !$isMyReply && (int)($response->seen ?? 0) === 0;
                                 $statusClass = match (true) {
                                     $response->seen ?? 'status' => 'status-seen',
                                     $response->received ?? 'status' => 'status-received',
                                     default => 'status-sent',
                                 };
                                 ?>
+                                <?php if ($isUnreadForUser && !$unreadDividerShown): ?>
+                                    <div class="ticket-unread-divider" data-ticket-unread-divider>New replies</div>
+                                    <?php $unreadDividerShown = true; ?>
+                                <?php endif; ?>
                                 <div class="alert <?= $isMyReply ? 'my-reply' : 'feedback' ?>" data-response-id="<?= $response->id ?>">
                                     <strong class="response-author">
                                         <strong>
@@ -958,16 +1024,23 @@
                                     <img src="<?= get_image('') ?>" class="img-thumbnail image-preview d-none input-group-text"
                                         style="width:90%;height:100px;object-fit: cover">
                                 </label>
+                                <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="ticketRemoveAttachment" aria-label="Remove attachment">
+                                    <i class="fa-solid fa-xmark" aria-hidden="true"></i> Remove
+                                </button>
                             </div>
 
                             <!-- Response Input -->
                             <div class="input-group response-composer">
                                 <?= csrf() ?>
+                                <input type="hidden" name="idempotency_key" id="ticketReplyRequestKey" value="">
                                 <textarea name="response" value="<?= old_value('response') ?>" class="form-control response-input"
-                                    id="response" placeholder="Write a response here..."></textarea>
-                                <button type="submit" class="btn bt-md btn-outline-primary input-group-text" title="Send Response">
+                                    id="response" placeholder="Write a response here... (Ctrl+Enter to send)"></textarea>
+                                <button type="submit" class="btn bt-md btn-outline-primary input-group-text" title="Send response" aria-label="Send response">
                                     <i class="fa-solid fa-paper-plane"></i>
                                 </button>
+                            </div>
+                            <div class="progress mt-2 d-none" id="ticketUploadProgressTrack" role="progressbar" aria-label="Reply upload progress" aria-valuemin="0" aria-valuemax="100">
+                                <div class="progress-bar" id="ticketUploadProgress" style="width:0%"></div>
                             </div>
 
                             <?php if (!empty($errors['response'])): ?>
@@ -977,6 +1050,22 @@
                         </form>
                     <?php endif ?>
                 </div>
+                <details class="ticket-activity-history mx-3 mb-3">
+                    <summary class="small fw-semibold text-muted"><i class="fa-solid fa-clock-rotate-left me-1" aria-hidden="true"></i>Ticket history</summary>
+                    <ul class="ticket-activity-list mt-2" id="ticketActivityList">
+                        <?php if (!empty($ticketActivity)): ?>
+                            <?php foreach ($ticketActivity as $activity): ?>
+                                <li>
+                                    <div class="small fw-semibold"><?=esc(ucfirst((string)($activity->action ?? 'updated')))?></div>
+                                    <div class="small"><?=esc((string)($activity->details ?? 'Ticket details updated'))?></div>
+                                    <div class="small text-muted"><?=esc(trim((string)($activity->first_name ?? '') . ' ' . (string)($activity->last_name ?? '')) ?: 'Team member')?> | <?=esc(get_date_time($activity->date_created ?? ''))?></div>
+                                </li>
+                            <?php endforeach ?>
+                        <?php else: ?>
+                            <li class="small text-muted" data-ticket-activity-empty>History will appear here as the ticket changes.</li>
+                        <?php endif ?>
+                    </ul>
+                </details>
                 <a href="<?= ROOT ?>/<?= $admin_route ?>/<?= $plugin_route ?>">
                     <button class="btn btn-md btn-outline-danger btn-borderless fw-bolder" style="border:none;">
                         <i class="fa-solid fa-chevron-left"></i> Back
@@ -1125,6 +1214,15 @@
                     if (responseId > lastId) lastId = responseId;
                 }
                 const isMyReply = parseInt(data.sender_id) === parseInt(<?= json_encode($user_id) ?>);
+                const responseWrap = document.querySelector('.ticket-message-list');
+                if (!isMyReply && Number(data.seen || 0) === 0 && responseWrap &&
+                    !responseWrap.querySelector('[data-ticket-unread-divider]')) {
+                    const divider = document.createElement('div');
+                    divider.className = 'ticket-unread-divider';
+                    divider.setAttribute('data-ticket-unread-divider', '');
+                    divider.textContent = 'New replies';
+                    responseWrap.appendChild(divider);
+                }
                 const responseContainer = document.createElement('div');
                 responseContainer.className = `alert ${isMyReply ? 'my-reply' : 'feedback'}`;
                 if (responseId > 0) responseContainer.setAttribute('data-response-id', String(responseId));
@@ -1154,14 +1252,15 @@
 							</strong>
 						</div>
 					`;
-                document.querySelector('.ticket-message-list').appendChild(responseContainer);
+                responseWrap.appendChild(responseContainer);
+                applyConversationSearch();
                 scrollChatToBottom();
                 try {
                     if (typeof window.__ticketsObserveNewResponse === 'function')
                         window.__ticketsObserveNewResponse(responseContainer);
                 } catch (e) {}
                 if (!options.silent && !isMyReply && typeof window.ticketsPlayNotificationBeep === 'function') {
-                    window.ticketsPlayNotificationBeep();
+                    window.ticketsPlayNotificationBeep('reply');
                 }
                 if (!options.silent && typeof window.ticketsMarkNotificationSeen === 'function') {
                     window.ticketsMarkNotificationSeen(data.ticket_id, data.id);
@@ -1199,6 +1298,8 @@
             responseWrap.innerHTML = '';
             responseWrap.appendChild(original);
             resetResponseState();
+            const search = document.getElementById('ticketConversationSearch');
+            if (search) search.value = '';
             (Array.isArray(responses) ? responses : []).forEach(function(item) {
                 appendResponse(item, {
                     silent: true
@@ -1207,7 +1308,55 @@
             try {
                 initSeenObserver();
             } catch (e) {}
+            applyConversationSearch();
             scrollChatToBottom();
+        }
+
+        function applyConversationSearch() {
+            const input = document.getElementById('ticketConversationSearch');
+            const count = document.getElementById('ticketConversationSearchCount');
+            const clear = document.getElementById('ticketConversationSearchClear');
+            const term = String(input ? input.value : '').trim().toLowerCase();
+            const messages = Array.from(document.querySelectorAll('.ticket-message-list > [data-response-id], .ticket-message-list > #ticketOriginalMessage'));
+            let matches = 0;
+            messages.forEach(function(message) {
+                const isMatch = term === '' || String(message.textContent || '').toLowerCase().includes(term);
+                message.hidden = !isMatch;
+                if (isMatch) matches++;
+            });
+            document.querySelectorAll('[data-ticket-unread-divider]').forEach(function(divider) {
+                divider.hidden = term !== '';
+            });
+            if (count) count.textContent = term ? `${matches} match${matches === 1 ? '' : 'es'}` : '';
+            if (clear) clear.hidden = term === '';
+        }
+        window.__ticketsApplyConversationSearch = applyConversationSearch;
+
+        function renderTicketActivity(activities) {
+            const list = document.getElementById('ticketActivityList');
+            if (!list) return;
+            list.replaceChildren();
+            if (!Array.isArray(activities) || activities.length === 0) {
+                const empty = document.createElement('li');
+                empty.className = 'small text-muted';
+                empty.textContent = 'History will appear here as the ticket changes.';
+                list.appendChild(empty);
+                return;
+            }
+            activities.forEach(function(activity) {
+                const item = document.createElement('li');
+                const action = document.createElement('div');
+                action.className = 'small fw-semibold';
+                action.textContent = String(activity.action || 'updated').replace(/^./, function(letter) { return letter.toUpperCase(); });
+                const details = document.createElement('div');
+                details.className = 'small';
+                details.textContent = activity.details || 'Ticket details updated';
+                const meta = document.createElement('div');
+                meta.className = 'small text-muted';
+                meta.textContent = (activity.actor || 'Team member') + ' | ' + (activity.date_created || '');
+                item.append(action, details, meta);
+                list.appendChild(item);
+            });
         }
 
         function updateTicketHeader(ticket) {
@@ -1226,10 +1375,23 @@
             }
             const headerSubject = document.getElementById('ticketHeaderSubject');
             if (headerSubject) headerSubject.textContent = ticket.subject || '';
+            const planningMeta = document.getElementById('ticketPlanningMeta');
+            if (planningMeta) {
+                planningMeta.textContent = (String(ticket.priority || 'normal').replace(/^./, function(letter) { return letter.toUpperCase(); }) + ' priority') +
+                    (ticket.due_date ? ' | due ' + ticket.due_date : '');
+            }
             const replyFeedback = document.getElementById('ticketReplyFeedback');
             if (replyFeedback) {
                 replyFeedback.textContent = '';
                 replyFeedback.classList.remove('text-danger', 'text-success');
+            }
+            const replyButton = document.querySelector('#ticket-form button[type="submit"]');
+            if (replyButton) {
+                replyButton.title = 'Send response';
+                replyButton.setAttribute('aria-label', 'Send response');
+                replyButton.innerHTML = '<i class="fa-solid fa-paper-plane" aria-hidden="true"></i>';
+                replyButton.classList.remove('btn-outline-danger');
+                replyButton.classList.add('btn-outline-primary');
             }
             const creator = document.getElementById('ticketCreatorMeta');
             if (creator) {
@@ -1268,8 +1430,16 @@
                 ticketLoadController.abort();
             }
             ticketLoadController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const loadStatus = document.getElementById('ticketChatLoadStatus');
             try {
-                if (body) body.classList.add('opacity-50');
+                if (body) {
+                    body.classList.add('opacity-50');
+                    body.setAttribute('aria-busy', 'true');
+                }
+                if (loadStatus) {
+                    loadStatus.classList.remove('visually-hidden');
+                    loadStatus.textContent = 'Loading conversation…';
+                }
                 const res = await fetch(detailUrl, {
                     headers: {
                         'Accept': 'application/json',
@@ -1305,6 +1475,14 @@
                 localStorage.setItem('activeTicketId', currentTicketId);
                 updateTicketHeader(obj.data.ticket);
                 replaceResponses(obj.data.responses || []);
+                renderTicketActivity(obj.data.activities || []);
+                if (loadStatus) {
+                    loadStatus.textContent = 'Conversation loaded.';
+                    window.setTimeout(function() {
+                        loadStatus.classList.add('visually-hidden');
+                        loadStatus.textContent = '';
+                    }, 1200);
+                }
                 highlightActiveTicketRow(true);
                 refreshCounts();
                 if (nextUrl && window.history && window.history.pushState) {
@@ -1321,9 +1499,13 @@
                     error: e,
                     response: e.response || null
                 });
+                if (loadStatus) loadStatus.textContent = 'Unable to load this conversation. Opening the ticket page…';
                 window.location.assign(nextUrl || detailUrl.replace('/detail/', '/view/'));
             } finally {
-                if (sequence === ticketLoadSequence && body) body.classList.remove('opacity-50');
+                if (sequence === ticketLoadSequence && body) {
+                    body.classList.remove('opacity-50');
+                    body.removeAttribute('aria-busy');
+                }
             }
         }
 
@@ -1442,12 +1624,16 @@
                             var upto = pendingMaxId;
                             pendingMaxId = 0;
                             try {
-                                await fetch(
+                                var seenResponse = await fetch(
                                     `<?= ROOT ?>/${adminRoute}/${pluginRoute}/seen/${ticketId}?upto=${upto}`, {
                                         headers: {
                                             'X-Requested-With': 'XMLHttpRequest'
                                         }
                                     });
+                                if (!seenResponse.ok) throw new Error('Unable to mark ticket replies as seen.');
+                                document.querySelectorAll('[data-ticket-unread-divider]').forEach(function(divider) {
+                                    divider.remove();
+                                });
                                 refreshCounts();
                             } catch (e) {}
                         }, 250);
@@ -1633,6 +1819,25 @@
         } catch (e) {}
     }
 
+    function newTicketReplyRequestKey() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+            return window.crypto.randomUUID();
+        }
+        return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 18);
+    }
+
+    function setTicketReplyRetryState(form, canRetry) {
+        const button = form ? form.querySelector('button[type="submit"]') : null;
+        if (!button) return;
+        button.title = canRetry ? 'Retry sending this reply safely' : 'Send response';
+        button.setAttribute('aria-label', canRetry ? 'Retry sending response' : 'Send response');
+        button.innerHTML = canRetry
+            ? '<i class="fa-solid fa-rotate-right" aria-hidden="true"></i>'
+            : '<i class="fa-solid fa-paper-plane" aria-hidden="true"></i>';
+        button.classList.toggle('btn-outline-danger', canRetry);
+        button.classList.toggle('btn-outline-primary', !canRetry);
+    }
+
     function handleTicketClosure(ticketId) {
         ticketSwal('Ticket Closed', `Ticket #${ticketId} has been closed.`, 'info');
         // Optionally, disable inputs and indicate the ticket is closed
@@ -1711,8 +1916,9 @@
             const replyFeedback = document.getElementById('ticketReplyFeedback');
             if (replyFeedback) {
                 replyFeedback.classList.remove('text-danger', 'text-success');
-                replyFeedback.textContent = 'Sending reply…';
+                replyFeedback.textContent = page.imageAdded ? 'Preparing attachment…' : 'Sending reply…';
             }
+            setTicketReplyRetryState(form, false);
 
             let inputs = form.querySelectorAll("input,select,textarea");
             let myform = new FormData();
@@ -1738,6 +1944,15 @@
             page.uploading = true;
             setTicketSubmitState(form, true);
             let xhr = new XMLHttpRequest();
+            const progressTrack = form.querySelector('#ticketUploadProgressTrack');
+            const progressBar = form.querySelector('#ticketUploadProgress');
+            if (page.imageAdded && progressTrack) progressTrack.classList.remove('d-none');
+            xhr.upload.addEventListener('progress', function(event) {
+                if (!event.lengthComputable) return;
+                const percent = Math.max(0, Math.min(100, Math.round((event.loaded / event.total) * 100)));
+                if (progressBar) progressBar.style.width = percent + '%';
+                if (replyFeedback) replyFeedback.textContent = `Uploading attachment… ${percent}%`;
+            });
 
             xhr.addEventListener('readystatechange', function(e) {
                 if (xhr.readyState === 4) {
@@ -1745,6 +1960,8 @@
                     setTicketSubmitState(form, false);
                     const handled = page.handleResult(xhr.responseText, form, xhr.status, xhr.getResponseHeader(
                         'Content-Type'));
+                    if (progressTrack) progressTrack.classList.add('d-none');
+                    if (progressBar) progressBar.style.width = '0%';
 
                     if (handled) {
                         // Reset image-related elements after a successful submission
@@ -1774,11 +1991,14 @@
                 ticketSwal('Invalid File Type', "Only files of this type allowed: " + page.allowed.toString()
                     .replaceAll('image/', ''), 'error');
                 page.imageAdded = false;
+                e.currentTarget.value = '';
                 return false;
             }
 
             e.currentTarget.parentNode.querySelector("img").src = URL.createObjectURL(e.currentTarget.files[0]);
             e.currentTarget.parentNode.querySelector("img").classList.remove('d-none');;
+            const removeAttachment = document.getElementById('ticketRemoveAttachment');
+            if (removeAttachment) removeAttachment.classList.remove('d-none');
             page.imageAdded = true;
         },
 
@@ -1800,6 +2020,11 @@
                     previewImage.src = '<?= get_image('') ?>';
                     previewImage.classList.add('d-none');
                 }
+                const removeAttachment = document.getElementById('ticketRemoveAttachment');
+                if (removeAttachment) removeAttachment.classList.add('d-none');
+                const requestKey = targetForm.querySelector('#ticketReplyRequestKey');
+                if (requestKey) requestKey.value = newTicketReplyRequestKey();
+                setTicketReplyRetryState(targetForm, false);
                 page.imageAdded = false;
             } catch (e) {}
         },
@@ -1818,6 +2043,7 @@
                         replyFeedback.classList.add('text-success');
                         replyFeedback.textContent = 'Reply sent.';
                     }
+                    setTicketReplyRetryState(form, false);
                     const lastActivity = document.getElementById('ticketLastActivityMeta');
                     if (lastActivity && data && data.date_created) {
                         lastActivity.innerHTML = '<i class="fa-regular fa-clock" title="Last activity" aria-label="Last activity"></i> ' +
@@ -1854,6 +2080,7 @@
                         replyFeedback.classList.add('text-danger');
                         replyFeedback.textContent = message;
                     }
+                    setTicketReplyRetryState(form, status === 0 || status >= 500);
                     ticketSwal('Unable to Send Response', message, 'error');
                     console.error('Ticket response request failed:', {
                         status: status,
@@ -1870,6 +2097,7 @@
                         replyFeedback.classList.add('text-danger');
                         replyFeedback.textContent = message;
                     }
+                    setTicketReplyRetryState(form, status === 0 || status >= 500);
                     ticketSwal('Unable to Send Response', message, 'error');
                     console.error('Ticket response request failed:', {
                         status: status,
@@ -1900,6 +2128,7 @@
                     replyFeedback.classList.add('text-danger');
                     replyFeedback.textContent = 'The server response could not be read. Please try again.';
                 }
+                setTicketReplyRetryState(form, true);
                 ticketSwal('Unable to Send Response', 'The server response could not be read.', 'error');
                 console.error('Error handling ticket response:', {
                     error: error,
@@ -1923,7 +2152,44 @@
 
     const ticketReplyForm = document.getElementById('ticket-form');
     if (ticketReplyForm) {
+        const requestKey = ticketReplyForm.querySelector('#ticketReplyRequestKey');
+        if (requestKey && !requestKey.value) requestKey.value = newTicketReplyRequestKey();
         ticketReplyForm.addEventListener('submit', page.submit);
+        const responseInput = ticketReplyForm.querySelector('.response-input');
+        if (responseInput) {
+            responseInput.addEventListener('keydown', function(event) {
+                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                    event.preventDefault();
+                    ticketReplyForm.requestSubmit();
+                }
+            });
+        }
+    }
+    const conversationSearch = document.getElementById('ticketConversationSearch');
+    const clearConversationSearch = document.getElementById('ticketConversationSearchClear');
+    if (conversationSearch) conversationSearch.addEventListener('input', function() {
+        if (typeof window.__ticketsApplyConversationSearch === 'function') window.__ticketsApplyConversationSearch();
+    });
+    if (clearConversationSearch) {
+        clearConversationSearch.addEventListener('click', function() {
+            if (conversationSearch) conversationSearch.value = '';
+            if (typeof window.__ticketsApplyConversationSearch === 'function') window.__ticketsApplyConversationSearch();
+            if (conversationSearch) conversationSearch.focus();
+        });
+    }
+    const removeAttachmentButton = document.getElementById('ticketRemoveAttachment');
+    if (removeAttachmentButton) {
+        removeAttachmentButton.addEventListener('click', function() {
+            const imageInput = document.querySelector('.image-response');
+            const previewImage = document.querySelector('.image-preview');
+            if (imageInput) imageInput.value = '';
+            if (previewImage) {
+                previewImage.src = '<?= get_image('') ?>';
+                previewImage.classList.add('d-none');
+            }
+            page.imageAdded = false;
+            removeAttachmentButton.classList.add('d-none');
+        });
     }
 
     // Attach the submit event listener when the page loads

@@ -24,7 +24,9 @@ if(!$db->table_exists($tables)){
 }
 
 require_once plugin_path('helpers/recipients.php');
+require_once plugin_path('helpers/features.php');
 tickets_ensure_recipient_schema($db);
+tickets_ensure_feature_schema($db);
 
 /** set ticket permissions for this plugin **/
 add_filter('permissions',function($permissions){
@@ -224,7 +226,9 @@ if(!function_exists('tickets_notification_script')){
 			const userId = <?=json_encode($userId)?>;
 			const notifyUrl = <?=json_encode(ROOT . '/' . $adminRoute . '/' . $pluginRoute . '/notifications')?>;
 			const onlineUrl = <?=json_encode(ROOT . '/' . $adminRoute . '/' . $pluginRoute . '/online-users')?>;
+			const preferencesUrl = <?=json_encode(ROOT . '/' . $adminRoute . '/' . $pluginRoute . '/notification-preferences')?>;
 			const storageKey = 'tickets.notify.last.' + userId;
+			let notificationPreferences = {notify_new_ticket: 1, notify_new_reply: 1, sound_enabled: 1};
 			let initialized = false;
 			let last = {ticket_id: 0, response_id: 0};
 			try {
@@ -255,7 +259,56 @@ if(!function_exists('tickets_notification_script')){
 					osc.stop(ctx.currentTime + 0.3);
 				}catch(e){}
 			}
-			window.ticketsPlayNotificationBeep = beep;
+			window.ticketsPlayNotificationBeep = function(kind){
+				if(Number(notificationPreferences.sound_enabled) !== 1) return;
+				if(kind === 'reply' && Number(notificationPreferences.notify_new_reply) !== 1) return;
+				if(kind === 'ticket' && Number(notificationPreferences.notify_new_ticket) !== 1) return;
+				beep();
+			};
+			function applyNotificationPreferences(){
+				document.querySelectorAll('[data-ticket-notification-setting]').forEach(function(input){
+					const key = input.getAttribute('data-ticket-notification-setting');
+					if (Object.prototype.hasOwnProperty.call(notificationPreferences, key)) {
+						input.checked = Number(notificationPreferences[key]) === 1;
+					}
+				});
+			}
+			window.__ticketsLoadNotificationPreferences = async function(){
+				try{
+					const res = await fetch(preferencesUrl, {headers: {'X-Requested-With': 'XMLHttpRequest'}});
+					const obj = await res.json();
+					if(!res.ok || !obj || !obj.success || !obj.data) throw new Error((obj && obj.message) || 'Unable to load preferences.');
+					notificationPreferences = obj.data;
+					applyNotificationPreferences();
+				}catch(error){
+					console.error('Unable to load ticket notification preferences:', error);
+				}
+			};
+			document.addEventListener('change', async function(event){
+				if(!event.target.matches('[data-ticket-notification-setting]')) return;
+				const settings = {};
+				document.querySelectorAll('[data-ticket-notification-setting]').forEach(function(input){
+					settings[input.getAttribute('data-ticket-notification-setting')] = input.checked ? '1' : '0';
+				});
+				const token = document.querySelector('.tickets-notification-settings input[name="csrf"]');
+				if(token) settings.csrf = token.value;
+				const feedback = document.querySelector('[data-ticket-notification-feedback]');
+				if(feedback) feedback.textContent = 'Saving preferences…';
+				try{
+					const res = await fetch(preferencesUrl, {
+						method: 'POST',
+						headers: {'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest'},
+						body: new URLSearchParams(settings)
+					});
+					const obj = await res.json();
+					if(!res.ok || !obj || !obj.success) throw new Error((obj && obj.message) || 'Unable to save preferences.');
+					notificationPreferences = obj.data;
+					if(feedback) feedback.textContent = 'Preferences saved.';
+				}catch(error){
+					console.error('Unable to save ticket notification preferences:', error);
+					if(feedback) feedback.textContent = error.message || 'Unable to save preferences. Try again.';
+				}
+			});
 			window.ticketsMarkNotificationSeen = function(ticketId, responseId){
 				const tid = parseInt(ticketId || 0, 10) || 0;
 				const rid = parseInt(responseId || 0, 10) || 0;
@@ -300,7 +353,9 @@ if(!function_exists('tickets_notification_script')){
 					updateTicketsBadge(data.unread_total || 0);
 					const latestTicket = parseInt(data.latest_ticket_id || 0, 10) || 0;
 					const latestResponse = parseInt(data.latest_response_id || 0, 10) || 0;
-					if(initialized && ((latestTicket > last.ticket_id) || (latestResponse > last.response_id))){
+					const shouldNotifyTicket = latestTicket > last.ticket_id && Number(data.new_tickets || 0) > 0 && Number(notificationPreferences.notify_new_ticket) === 1;
+					const shouldNotifyReply = latestResponse > last.response_id && Number(data.new_responses || 0) > 0 && Number(notificationPreferences.notify_new_reply) === 1;
+					if(initialized && Number(notificationPreferences.sound_enabled) === 1 && (shouldNotifyTicket || shouldNotifyReply)){
 						beep();
 					}
 					if(latestTicket > last.ticket_id) last.ticket_id = latestTicket;
@@ -324,6 +379,7 @@ if(!function_exists('tickets_notification_script')){
 					});
 				}catch(e){}
 			}
+			window.__ticketsLoadNotificationPreferences();
 			refreshTicketNotifications();
 			refreshOnlineUsers();
 			setInterval(refreshTicketNotifications, 3000);
@@ -388,6 +444,72 @@ add_action('controller',function(){
 			'success' => true,
 			'html' => tickets_online_users_strip_html(tickets_online_users()),
 		]);
+		exit;
+	}
+
+	if (URL(1) == $vars['plugin_route'] && URL(2) == 'notification-preferences') {
+		$session = get_session();
+		$userId = (int)($session->id ?? 0);
+		header('Content-Type: application/json; charset=utf-8');
+		if ($userId <= 0) {
+			http_response_code(401);
+			echo json_encode(['success' => false, 'message' => 'Please sign in again.']);
+			exit;
+		}
+		$db = new \Core\Database;
+		$preferences = [
+			'notify_new_ticket' => 1,
+			'notify_new_reply' => 1,
+			'sound_enabled' => 1,
+		];
+		if ($req->posted()) {
+			$postdata = $req->post();
+			if (!csrf_verify($postdata)) {
+				http_response_code(403);
+				echo json_encode(['success' => false, 'message' => 'Your session expired. Reload the page and try again.']);
+				exit;
+			}
+			foreach (array_keys($preferences) as $key) {
+				$value = $postdata[$key] ?? null;
+				if (!in_array((string)$value, ['0', '1'], true)) {
+					http_response_code(422);
+					echo json_encode(['success' => false, 'message' => 'Invalid notification preference.']);
+					exit;
+				}
+				$preferences[$key] = (int)$value;
+			}
+			$db->query(
+				"INSERT INTO ticket_notification_preferences (user_id, notify_new_ticket, notify_new_reply, sound_enabled)
+				 VALUES (:user_id, :notify_new_ticket, :notify_new_reply, :sound_enabled)
+				 ON DUPLICATE KEY UPDATE
+				 notify_new_ticket = VALUES(notify_new_ticket),
+				 notify_new_reply = VALUES(notify_new_reply),
+				 sound_enabled = VALUES(sound_enabled)",
+				['user_id' => $userId] + $preferences
+			);
+			if ($db->has_error) {
+				http_response_code(500);
+				echo json_encode(['success' => false, 'message' => 'Unable to save notification preferences.']);
+				exit;
+			}
+		} else {
+			$rows = $db->query(
+				"SELECT notify_new_ticket, notify_new_reply, sound_enabled
+				 FROM ticket_notification_preferences WHERE user_id = :user_id LIMIT 1",
+				['user_id' => $userId]
+			) ?: [];
+			if ($db->has_error) {
+				http_response_code(500);
+				echo json_encode(['success' => false, 'message' => 'Unable to load notification preferences.']);
+				exit;
+			}
+			if (!empty($rows[0])) {
+				foreach (array_keys($preferences) as $key) {
+					$preferences[$key] = (int)($rows[0]->$key ?? 1);
+				}
+			}
+		}
+		echo json_encode(['success' => true, 'data' => $preferences]);
 		exit;
 	}
 
@@ -473,6 +595,22 @@ add_action('controller',function(){
 				'seen' => (int)($r->seen ?? 0),
 			];
 		}
+		$activityRows = $db->query(
+			"SELECT a.action, a.details, a.date_created, u.first_name, u.last_name
+			 FROM ticket_activity a
+			 LEFT JOIN users u ON u.id = a.actor_id
+			 WHERE a.ticket_id = :ticket_id
+			 ORDER BY a.id DESC LIMIT 50",
+			['ticket_id' => $ticketId]
+		) ?: [];
+		$activities = array_map(static function($activity) {
+			return [
+				'action' => (string)($activity->action ?? ''),
+				'details' => (string)($activity->details ?? ''),
+				'actor' => trim((string)($activity->first_name ?? '') . ' ' . (string)($activity->last_name ?? '')),
+				'date_created' => !empty($activity->date_created) ? get_date_time($activity->date_created) : '',
+			];
+		}, $activityRows);
 
 		echo json_encode([
 			'success'=>true,
@@ -482,6 +620,8 @@ add_action('controller',function(){
 					'subject'=>(string)($row->subject ?? ''),
 					'description'=>(string)($row->description ?? ''),
 					'status'=>(string)($row->status ?? ''),
+					'priority'=>(string)($row->priority ?? 'normal'),
+					'due_date'=>(string)($row->due_date ?? ''),
 					'date_created'=>!empty($row->date_created) ? get_date_time($row->date_created) : '',
 					'last_activity'=>!empty($lastActivity) ? get_date_time($lastActivity) : '',
 					'created_by'=>$createdBy,
@@ -492,6 +632,7 @@ add_action('controller',function(){
 					'assigned_names'=>(string)($row->assigned_names ?? ''),
 				],
 				'responses'=>$responses,
+				'activities'=>$activities,
 				'total_unseen'=>tickets_unread_response_count($user_id),
 			],
 		]);
@@ -929,9 +1070,19 @@ add_action('basic-admin_main_content',function(){
 			        u.image AS user_image
 			    FROM ticket_responses AS m 
 			    LEFT JOIN users AS u ON m.created_by = u.id 
-			    WHERE m.ticket_id = :id ";
+			    WHERE m.ticket_id = :id
+			    ORDER BY m.id ASC";
 
 				$responses = $response->query($query, ['id'=>$id]);
+				$activityDb = new \Core\Database;
+				$ticketActivity = $activityDb->query(
+					"SELECT a.action, a.details, a.date_created, u.first_name, u.last_name
+					 FROM ticket_activity a
+					 LEFT JOIN users u ON u.id = a.actor_id
+					 WHERE a.ticket_id = :ticket_id
+					 ORDER BY a.id DESC LIMIT 50",
+					['ticket_id' => (int)$id]
+				) ?: [];
 
 			require plugin_path('views/admin/view.php');
 		}else
@@ -957,6 +1108,8 @@ add_action('basic-admin_main_content',function(){
 			$statusFilter = !empty($_GET['status']) ? strtolower(trim((string)$_GET['status'])) : '';
 			$dateFrom = !empty($_GET['date_from']) ? trim((string)$_GET['date_from']) : '';
 			$dateTo = !empty($_GET['date_to']) ? trim((string)$_GET['date_to']) : '';
+			$priorityFilter = strtolower(trim((string)($_GET['priority'] ?? 'all')));
+			$assigneeFilter = filter_var($_GET['assignee'] ?? '', FILTER_VALIDATE_INT);
 
 			$params = [];
 			$permissionWhere = '';
@@ -1001,7 +1154,21 @@ add_action('basic-admin_main_content',function(){
 			}
 			if (!empty($dateTo)) {
 				$extraWhere .= $extraPrefix . ' DATE(m.date_created) <= :date_to ';
+				$extraPrefix = ' AND ';
 				$params['date_to'] = $dateTo;
+			}
+			if (in_array($priorityFilter, ['low', 'normal', 'high', 'urgent'], true)) {
+				$extraWhere .= $extraPrefix . ' LOWER(COALESCE(m.priority,\'normal\')) = :priority_filter ';
+				$extraPrefix = ' AND ';
+				$params['priority_filter'] = $priorityFilter;
+			}
+			if ($assigneeFilter !== false && $assigneeFilter > 0) {
+				$extraWhere .= $extraPrefix . ' (m.assigned = :assignee_filter OR EXISTS (
+					SELECT 1 FROM ticket_recipients tr_filter
+					WHERE tr_filter.ticket_id = m.id AND tr_filter.user_id = :assignee_recipient_filter
+				)) ';
+				$params['assignee_filter'] = (int)$assigneeFilter;
+				$params['assignee_recipient_filter'] = (int)$assigneeFilter;
 			}
 
 			$baseExtraWhere = $extraWhere;
@@ -1151,6 +1318,24 @@ add_action('basic-admin_main_content',function(){
 			";
 
 			$rows = $ticket->query($query, $params);
+			$ticketFilterUsers = [];
+			try {
+				$filterDb = new \Core\Database;
+				$ticketFilterUsers = $filterDb->query(
+					"SELECT DISTINCT u.id, u.first_name, u.last_name
+					 FROM users u
+					 WHERE u.id IN (
+						SELECT assigned FROM tickets WHERE assigned > 0
+						UNION SELECT user_id FROM ticket_recipients
+					 )
+					 ORDER BY u.first_name ASC, u.last_name ASC"
+				) ?: [];
+				if ($filterDb->has_error) {
+					throw new \RuntimeException('Unable to load ticket assignee filters.');
+				}
+			} catch (\Throwable $e) {
+				error_log('[Tickets] Unable to load assignee filter options: ' . $e->getMessage());
+			}
 
 			//dd($rows);
 			require plugin_path('views/admin/list.php');

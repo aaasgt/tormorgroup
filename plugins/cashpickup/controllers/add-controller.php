@@ -21,6 +21,7 @@ $postdata = $req->post();
 $postdata['idcard_photo'] = $postdata['idcard_photo'] ?? '';
 $postdata['customer_photo'] = $postdata['customer_photo'] ?? '';
 $postdata['receive_proof_photo'] = $postdata['receive_proof_photo'] ?? '';
+set_value($postdata);
 
 try {
 	$dbSchema = new \Core\Database;
@@ -73,6 +74,7 @@ $uploadedProof = $req->upload_files('receive_proof_photo');
 if (!empty($uploadedProof)) {
 	$postdata['receive_proof_photo'] = $uploadedProof;
 }
+set_value($postdata);
 
 $postdata['denos_json'] = $postdata['denos_json'] ?? ($postdata['denos'] ?? '');
 
@@ -340,6 +342,32 @@ if ($side === 'pay') {
 			return;
 		}
 		$receiveRow = $receive[0];
+		$pendingPayoutRows = $dbLookup->query(
+			"SELECT id
+			 FROM cashpickups
+			 WHERE (deleted IS NULL OR deleted = 0)
+			 AND LOWER(TRIM(COALESCE(transaction_side,''))) = 'pay'
+			 AND receive_id = :rid
+			 AND (
+				LOWER(TRIM(COALESCE(approval_status,''))) IN ('pending','draft')
+				OR (
+					TRIM(COALESCE(approval_status,'')) = ''
+					AND LOWER(TRIM(COALESCE(transaction_status,''))) LIKE 'pending%'
+				)
+			 )
+			 AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+			 AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+			 LIMIT 1 FOR UPDATE",
+			['rid' => $receiveId]
+		);
+		if ($dbLookup->has_error) {
+			throw new \RuntimeException('Unable to verify pending payout requests.');
+		}
+		if (!empty($pendingPayoutRows)) {
+			$cashpickup->errors['amount_requested'] = 'A payout for this credit is already submitted and awaiting approval.';
+			set_value('errors', array_merge($cashpickup->errors, $req->upload_errors));
+			return;
+		}
 		$postdata['sender_details'] = (string)($receiveRow->sender_details ?? '');
 		$postdata['phone_number'] = (string)($receiveRow->phone_number ?? '');
 		$postdata['tracking_id'] = (string)($receiveRow->tracking_id ?? '');
@@ -683,7 +711,6 @@ if ($csrf && $cashpickup->validate_insert($postdata))
 		if ($side === 'pay' && ((int)($postdata['assigned_user_id'] ?? 0)) <= 0) {
 			$postdata['assigned_user_id'] = (int)$user_id;
 		}
-
 		// Approval workflow: pending for non-admin/general manager
 		$isPrivileged = user_can('is_admin');
 		$postdata['approval_status'] = $isPrivileged ? 'approved' : 'pending';
@@ -981,6 +1008,54 @@ if ($csrf && $cashpickup->validate_insert($postdata))
 			}
 		}
 
+		$lockCreditPayout = $side === 'pay'
+			&& strtolower(trim((string)($postdata['credit_mode'] ?? ''))) === 'credit'
+			&& (int)($postdata['receive_id'] ?? 0) > 0;
+		if ($lockCreditPayout) {
+			$lockedReceiveId = (int)$postdata['receive_id'];
+			if (!$cashpickup->beginTransaction()) {
+				$cashpickup->errors['amount_requested'] = 'Unable to reserve this credit payout. Please try again.';
+				set_value('errors', array_merge($cashpickup->errors, $req->upload_errors));
+				return;
+			}
+			$lockedReceive = $cashpickup->query(
+				"SELECT id FROM cashpickups
+				 WHERE id = :id
+				 AND (deleted IS NULL OR deleted = 0)
+				 AND LOWER(TRIM(COALESCE(transaction_side,''))) = 'receive'
+				 FOR UPDATE",
+				['id' => $lockedReceiveId]
+			);
+			$pendingLockedPayout = $cashpickup->query(
+				"SELECT id FROM cashpickups
+				 WHERE (deleted IS NULL OR deleted = 0)
+				 AND LOWER(TRIM(COALESCE(transaction_side,''))) = 'pay'
+				 AND receive_id = :receive_id
+				 AND (
+					LOWER(TRIM(COALESCE(approval_status,''))) IN ('pending','draft')
+					OR (
+						TRIM(COALESCE(approval_status,'')) = ''
+						AND LOWER(TRIM(COALESCE(transaction_status,''))) LIKE 'pending%'
+					)
+				 )
+				 AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				 AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				 LIMIT 1",
+				['receive_id' => $lockedReceiveId]
+			);
+			if ($cashpickup->has_error || empty($lockedReceive)) {
+				$cashpickup->rollBack();
+				$cashpickup->errors['amount_requested'] = 'Unable to verify this credit payout. Please try again.';
+				set_value('errors', array_merge($cashpickup->errors, $req->upload_errors));
+				return;
+			}
+			if (!empty($pendingLockedPayout)) {
+				$cashpickup->rollBack();
+				$cashpickup->errors['amount_requested'] = 'A payout for this credit is already submitted and awaiting approval.';
+				set_value('errors', array_merge($cashpickup->errors, $req->upload_errors));
+				return;
+			}
+		}
 		$cashpickup->insert($postdata);
 		if (!empty($cashpickup->has_error)) {
 			$err = (string)($cashpickup->error ?? 'Insert failed');
@@ -998,9 +1073,18 @@ if ($csrf && $cashpickup->validate_insert($postdata))
 				error_log('cashpickup insert failed: ' . $err2);
 				$cashpickup->errors['transaction_side'] = 'Unable to save cashpickup. ' . $err2;
 				message_fail('Unable to save cashpickup.');
+				if ($lockCreditPayout) {
+					$cashpickup->rollBack();
+				}
 				set_value('errors', array_merge($cashpickup->errors, $req->upload_errors));
 				return;
 			}
+		}
+		if ($lockCreditPayout && !$cashpickup->commit()) {
+			$cashpickup->rollBack();
+			$cashpickup->errors['transaction_side'] = 'Unable to confirm this credit payout. Please contact an administrator before retrying.';
+			set_value('errors', array_merge($cashpickup->errors, $req->upload_errors));
+			return;
 		}
 
 		$chargeValue = (float)($postdata['pickup_charge'] ?? 0);

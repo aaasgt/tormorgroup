@@ -21,6 +21,8 @@ class Ticket extends Model
 		'description',
 		'status',
 		'assigned',
+		'priority',
+		'due_date',
 		'created_by',
 		'date_created',
 ];
@@ -31,6 +33,8 @@ class Ticket extends Model
 		'description',
 		'status',
 		'assigned',
+		'priority',
+		'due_date',
 		'updated_by',
 		'date_updated',
 	];
@@ -50,6 +54,7 @@ class Ticket extends Model
  			$this->errors['description'] = 'Description is required';
  		}
 
+		$this->validatePlanningFields($data);
  		return empty($this->errors);
 	}
 
@@ -73,6 +78,22 @@ class Ticket extends Model
 			$this->errors['status'] = 'Select a valid ticket status';
 		}
 
+		$this->validatePlanningFields($data);
 		return empty($this->errors);
+	}
+
+	private function validatePlanningFields(array $data): void
+	{
+		$priority = strtolower(trim((string)($data['priority'] ?? 'normal')));
+		if (!in_array($priority, ['low', 'normal', 'high', 'urgent'], true)) {
+			$this->errors['priority'] = 'Select a valid ticket priority';
+		}
+		$dueDate = trim((string)($data['due_date'] ?? ''));
+		if ($dueDate !== '') {
+			$date = \DateTimeImmutable::createFromFormat('!Y-m-d', $dueDate);
+			if (!$date || $date->format('Y-m-d') !== $dueDate) {
+				$this->errors['due_date'] = 'Enter a valid due date';
+			}
+		}
 	}
 }

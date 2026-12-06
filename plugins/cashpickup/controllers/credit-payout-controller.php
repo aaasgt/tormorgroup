@@ -67,8 +67,6 @@ if (!$csrf) {
 
 $userId = (int)($session->id ?? 0);
 $assignToUserId = (int)($postdata['assign_to_user_id'] ?? 0);
-$approvalAssigneeId = (int)($postdata['approval_assigned_to'] ?? 0);
-$isAdminCreator = user_can('is_admin');
 $creditAmount = (float)($postdata['credit_amount'] ?? 0);
 $pickupCharge = (float)($postdata['pickup_charge'] ?? 0);
 $notes = trim((string)($postdata['notes'] ?? ''));
@@ -82,16 +80,6 @@ if ($pickupCharge < 0) {
 if ($assignToUserId <= 0) {
 	$cashpickup->errors['assign_to_user_id'] = 'Please select a user to assign.';
 }
-if (!$isAdminCreator) {
-	try {
-		if (!\CashpickupPermissions\is_eligible_approver($db, $creatorId, $approvalAssigneeId)) {
-			$cashpickup->errors['approval_assigned_to'] = 'Select a higher-role approver to acknowledge this credit payout.';
-		}
-	} catch (\Throwable $e) {
-		$cashpickup->errors['approval_assigned_to'] = 'Unable to verify the selected higher-role approver.';
-	}
-}
-
 if (!empty($cashpickup->errors)) {
 	set_value('errors', $cashpickup->errors);
 	return;
@@ -196,15 +184,15 @@ $record = [
 	'credit_mode' => 'credit',
 	'payout_channel' => null,
 	'assigned_user_id' => $assignToUserId,
-	'approval_assigned_to' => !$isAdminCreator ? $approvalAssigneeId : null,
+	'approval_assigned_to' => null,
 	'transfer_mode' => null,
 	'transfer_channel' => null,
 	'transfer_bank' => null,
-	'approved_by' => null,
-	'approved_at' => null,
+	'approved_by' => $userId,
+	'approved_at' => $now,
 	'confirmed_by' => '',
 	'notes' => $notes,
-	'approval_status' => 'pending',
+	'approval_status' => 'approved',
 	'denial_reason' => '',
 	'transaction_status' => 'Pending payout',
 	'created_by' => $userId,
@@ -283,15 +271,15 @@ $creditNotificationRecord = [
 \CashpickupActivity\record(
 	'assigned',
 	$userId,
-	'Credit payout #' . $creditReceiveId . ' assigned to user #' . $assignToUserId . ' for ' . number_format($grossAmount, 2, '.', '') . '.',
+	'Credit payout #' . $creditReceiveId . ' authorized and assigned to user #' . $assignToUserId . ' for ' . number_format($grossAmount, 2, '.', '') . '.',
 	'cashpickup_transfers'
 );
 \cashpickup_whatsapp_notify(
 	$creditNotificationRecord,
-	\cashpickup_whatsapp_participant_ids($creditNotificationRecord, [$userId, $assignToUserId, $approvalAssigneeId]),
+	\cashpickup_whatsapp_participant_ids($creditNotificationRecord, [$userId, $assignToUserId]),
 	'credit payout creator and assigned agent',
 	'CREDIT PAYOUT ASSIGNED',
-	'Contact the customer and complete the assigned credit payout.',
+	'The credit payout is approved. Contact the customer and complete the assigned payout.',
 	$admin_route.'/'.$plugin_route.'/view/'.$creditReceiveId
 );
 

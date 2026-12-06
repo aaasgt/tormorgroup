@@ -164,6 +164,26 @@
 			</div>
 
 			<div class="ticket-edit-section col-12">
+				<label class="form-label">Priority and due date</label>
+				<p class="ticket-edit-help">Set a priority and optional target date to help everyone plan the work.</p>
+				<div class="row g-3">
+					<div class="col-sm-6">
+						<div class="ticket-badge-options" role="radiogroup" aria-label="Ticket priority">
+							<?php foreach(['low' => ['Low', 'fa-arrow-down'], 'normal' => ['Normal', 'fa-minus'], 'high' => ['High', 'fa-arrow-up'], 'urgent' => ['Urgent', 'fa-bolt']] as $priorityValue => [$priorityLabel, $priorityIcon]): ?>
+								<label class="ticket-option">
+									<input class="ticket-option-input" type="radio" name="priority" value="<?=$priorityValue?>" <?=strtolower((string)old_value('priority', $row->priority ?? 'normal')) === $priorityValue ? 'checked' : ''?> required>
+									<span class="ticket-option-badge"><i class="fa-solid <?=$priorityIcon?>" aria-hidden="true"></i><?=esc($priorityLabel)?></span>
+								</label>
+							<?php endforeach ?>
+						</div>
+					</div>
+					<div class="col-sm-6">
+						<input class="form-control" type="date" name="due_date" aria-label="Ticket due date" value="<?=esc((string)old_value('due_date', $row->due_date ?? ''))?>">
+					</div>
+				</div>
+			</div>
+
+			<div class="ticket-edit-section col-12">
 				<label class="form-label">Assigned teammates</label>
 				<p class="ticket-edit-help">Select everyone who should receive and respond to this ticket. New assignees must have created a cashdrawer today; you can leave this empty to unassign it.</p>
 				<div class="ticket-assignee-picker">

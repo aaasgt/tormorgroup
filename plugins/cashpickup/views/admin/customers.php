@@ -335,7 +335,7 @@ else:
 			AND GREATEST(0, ca_assigned_attention.amount - {$workerAssignmentUsedSql}) > 0.00001
 		))";
 	$visibleAttentionCondition = $canReviewCustomers ? $attentionCondition : $workerAttentionCondition;
-	if ($isMomoAgent && $activeTab === 'customers') {
+	if ($isMomoAgent && $activeTab === 'customers' && $find === '') {
 		$conditions[] = $visibleAttentionCondition;
 	}
 	if ($attentionFilter === '1') {
@@ -638,6 +638,22 @@ else:
 					"SELECT DISTINCT cp.id, cp.customer_id, cp.transaction_side, cp.assigned_user_id, cp.approval_assigned_to,
 					        cp.source, cp.credit_mode, cp.approval_status, cp.transaction_status, cp.date_created,
 					        cp.amount_paid_out, cp.amount_involved, cp.pickup_charge,
+					        EXISTS (
+								SELECT 1
+								FROM cashpickups pending_credit_payout
+								WHERE (pending_credit_payout.deleted IS NULL OR pending_credit_payout.deleted = 0)
+								AND LOWER(TRIM(COALESCE(pending_credit_payout.transaction_side,''))) = 'pay'
+								AND pending_credit_payout.receive_id = cp.id
+								AND (
+									LOWER(TRIM(COALESCE(pending_credit_payout.approval_status,''))) IN ('pending','draft')
+									OR (
+										TRIM(COALESCE(pending_credit_payout.approval_status,'')) = ''
+										AND LOWER(TRIM(COALESCE(pending_credit_payout.transaction_status,''))) LIKE 'pending%'
+									)
+								)
+								AND LOWER(TRIM(COALESCE(pending_credit_payout.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+								AND LOWER(TRIM(COALESCE(pending_credit_payout.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+							) AS has_pending_payout,
 					        u.first_name AS assigned_first_name,
 					        u.last_name AS assigned_last_name,
 					        approval_assignee.first_name AS approval_assignee_first_name,
@@ -675,6 +691,7 @@ else:
 						&& strtolower(trim((string)($pendingRow->credit_mode ?? ''))) === 'credit'
 						&& $transactionStatus === 'pending payout'
 						&& in_array($approval, ['', 'acknowledged', 'approved'], true);
+					$hasPendingPayout = (bool)($pendingRow->has_pending_payout ?? false);
 					$isManagementReview = !$isCreditPayout && (
 						(in_array($approval, ['pending', 'draft'], true)
 							&& ($transactionStatus !== 'approved' || $side === 'pay'))
@@ -700,6 +717,8 @@ else:
 						'id' => (int)($pendingRow->id ?? 0),
 						'source' => (string)($pendingRow->source ?? ''),
 						'is_management_review' => $isManagementReview,
+						'is_credit_payout' => $isCreditPayout,
+						'has_pending_payout' => $hasPendingPayout,
 						'amount' => $amount,
 						'name' => $assignedUserId > 0
 							? (trim($firstName . ' ' . $lastName) ?: 'User #' . $assignedUserId)
@@ -773,12 +792,26 @@ else:
 					? (strtolower(trim((string)($pendingTask['source'] ?? ''))) === 'customer_withdrawal' ? 'Withdrawal' : 'Payout')
 					: ($pendingTask['side'] === 'receive' ? 'Deposit' : 'Transaction');
 				$amount = max(0.0, (float)$pendingTask['amount']);
+				$isCreditPayout = !empty($pendingTask['is_credit_payout']);
+				$canPayCreditPayout = !empty($pendingTask['is_credit_payout'])
+					&& empty($pendingTask['has_pending_payout'])
+					&& $isAssignedUser
+					&& $canWithdrawCustomerPayout;
 				$items[] = [
-					'task' => $sideLabel . ' GH₵ ' . number_format($amount, 2) . ' is '
-						. (!empty($pendingTask['is_management_review']) ? 'awaiting management review.' : 'pending.'),
+					'task' => $canPayCreditPayout
+						? 'Credit payout GH₵ ' . number_format($amount, 2) . ' is ready for you to pay.'
+						: ($isCreditPayout
+							? (!empty($pendingTask['has_pending_payout'])
+								? 'Credit payout submitted and awaiting approval.'
+								: 'Credit payout GH₵ ' . number_format($amount, 2) . ' is approved and assigned for payment.')
+							: $sideLabel . ' GH₵ ' . number_format($amount, 2) . ' is '
+								. (!empty($pendingTask['is_management_review']) ? 'awaiting management review.' : 'pending.')),
 					'assignee' => $isAssignedApprover ? 'Management review' : $pendingTask['name'],
 					'approver' => (string)($pendingTask['approver'] ?? ''),
-					'action' => 'review_transaction',
+					'user_id' => (int)$pendingTask['user_id'],
+					'action' => $isCreditPayout
+						? ($canPayCreditPayout ? 'pay_credit' : 'status_only')
+						: 'review_transaction',
 					'can_review' => $isAssignedApprover
 						|| $isAssignedUser
 						|| ($canApproveTransactions
@@ -970,6 +1003,14 @@ else:
 								<input type="hidden" name="customer_id" value="<?=$customerId?>">
 								<button class="btn btn-sm btn-success" type="submit"><i class="fa fa-check me-1" aria-hidden="true"></i>Approve</button>
 							</form>
+							<form method="post" action="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/customer_deny/<?=$customerId?>" class="d-inline">
+								<?=csrf()?>
+								<input type="hidden" name="customer_id" value="<?=$customerId?>">
+								<input type="hidden" name="denial_reason" value="Registration denied">
+								<button class="btn btn-sm btn-outline-danger" type="submit" title="Reject this customer registration">
+									<i class="fa fa-times me-1" aria-hidden="true"></i>Reject
+								</button>
+							</form>
 						<?php elseif(($item['action'] ?? '') === 'review_transaction'
 							&& !empty($item['can_review'])
 							&& (int)($item['transaction_id'] ?? 0) > 0): ?>
@@ -997,6 +1038,10 @@ else:
 							<?php endif; ?>
 							<a class="btn btn-sm btn-outline-primary" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$transactionId?>">
 								<i class="fa fa-eye me-1" aria-hidden="true"></i>Details
+							</a>
+						<?php elseif(($item['action'] ?? '') === 'pay_credit' && $canWithdrawCustomerPayout && (int)($item['user_id'] ?? 0) === $sessionUserId && (int)($item['transaction_id'] ?? 0) > 0): ?>
+							<a class="btn btn-sm btn-warning" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/payout/<?=esc((string)$item['transaction_id'])?>">
+								<i class="fa-solid fa-hand-holding-dollar me-1" aria-hidden="true"></i>Pay credit payout
 							</a>
 						<?php elseif(($item['action'] ?? '') === 'pay_assigned' && $canWithdrawCustomerPayout && (int)($item['user_id'] ?? 0) === $sessionUserId): ?>
 							<a class="btn btn-sm btn-warning" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/customer/<?=$customerId?>#withdraw-section">
@@ -1103,7 +1148,7 @@ else:
 			</div>
 		</details>
 		<?php else: ?>
-			<div class="alert alert-info py-2 mb-3">Showing customers with tasks assigned to you or registrations you submitted that are awaiting review.</div>
+			<div class="alert alert-info py-2 mb-3"><?=$find !== '' ? 'Showing matching customer search results. Clear the search to return to your assigned tasks.' : 'Showing customers with tasks assigned to you or registrations you submitted that are awaiting review. Search by name, phone, or ID to find another customer.'?></div>
 		<?php endif; ?>
 		<?php endif; ?>
 

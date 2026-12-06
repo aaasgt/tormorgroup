@@ -434,10 +434,15 @@
 			FROM cashpickups
 			WHERE (deleted IS NULL OR deleted = 0)
 			AND LOWER(transaction_side) = 'pay'
-			AND LOWER(approval_status) = 'pending'
-			AND transaction_status = 'Approved'
-			AND (confirmed_by IS NOT NULL AND confirmed_by != '')
-			AND COALESCE(amount_paid_out,0) > 0
+			AND (
+				LOWER(TRIM(COALESCE(approval_status,''))) IN ('pending','draft')
+				OR (
+					TRIM(COALESCE(approval_status,'')) = ''
+					AND LOWER(TRIM(COALESCE(transaction_status,''))) LIKE 'pending%'
+				)
+			)
+			AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+			AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 			GROUP BY receive_id
 		) AS pending ON pending.receive_id = m.id
 		{$viewerSortJoin}
@@ -983,8 +988,10 @@
 													: $getAllocationRemaining((int)($r->id ?? 0));
 												$canPayoutThis = !$isManagerOrAdmin 
 													&& (
-														($approvalStatus === 'approved' && $allocationRemaining > 0.00001)
-														|| ($isCreditPayout && !$fullyPaid && $assignedTo === (int)$user_id && in_array($approvalStatus, ['acknowledged', 'approved'], true))
+														($approvalStatus === 'approved'
+															&& $allocationRemaining > 0.00001
+															&& (!$isCreditPayout || $pendingParts === 0))
+														|| ($isCreditPayout && !$fullyPaid && $pendingParts === 0 && $assignedTo === (int)$user_id && in_array($approvalStatus, ['acknowledged', 'approved'], true))
 													);
 											?>
 											<?php if($canAssignThis): ?>
@@ -1208,8 +1215,10 @@
 												: $getAllocationRemaining((int)($r->id ?? 0));
 											$canPayoutThis = !$isManagerOrAdmin 
 												&& (
-													($approvalStatus === 'approved' && $allocationRemaining > 0.00001)
-													|| ($isCreditPayout && !$fullyPaid && $assignedTo === (int)$user_id && in_array($approvalStatus, ['acknowledged', 'approved'], true))
+													($approvalStatus === 'approved'
+														&& $allocationRemaining > 0.00001
+														&& (!$isCreditPayout || $pendingParts === 0))
+													|| ($isCreditPayout && !$fullyPaid && $pendingParts === 0 && $assignedTo === (int)$user_id && in_array($approvalStatus, ['acknowledged', 'approved'], true))
 												);
 										?>
 										<?php if($canAssignThis): ?>

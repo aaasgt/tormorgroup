@@ -129,36 +129,96 @@ if (!empty($row)) {
             $csrf = csrf_verify($postdata);
             if ($csrf && $files_ok && $response->validate_insert($postdata)) {
                 if (user_can('add_tickets')) {
-                    $postdata['date_created'] = date("Y-m-d H:i:s");
-                    $maxResponseRows = $response->query(
-                        "SELECT COALESCE(MAX(id), 0) AS max_id FROM ticket_responses"
-                    ) ?: [];
-                    $postdata['id'] = max(
-                        time(),
-                        ((int)($maxResponseRows[0]->max_id ?? 0)) + 1
-                    );
-                    $postdata['seen'] = 0;
-
                     $postdata['sender_id'] = $user_id;
                     $postdata['created_by'] = $user_id;
-
-                    $response->insert($postdata);
-                    if ($response->has_error && stripos($response->error, 'duplicate') !== false) {
-                        $maxResponseRows = $response->query(
-                            "SELECT COALESCE(MAX(id), 0) AS max_id FROM ticket_responses"
-                        ) ?: [];
-                        $postdata['id'] = ((int)($maxResponseRows[0]->max_id ?? 0)) + 1;
-                        $response->insert($postdata);
+                    $idempotencyKey = trim((string)($postdata['idempotency_key'] ?? ''));
+                    if ($idempotencyKey === '') {
+                        $idempotencyKey = bin2hex(random_bytes(16));
                     }
-                    if ($response->has_error) {
-                        error_log('[Tickets] Unable to save response: ' . $response->error);
-                        http_response_code(500);
+                    if (!preg_match('/^[a-zA-Z0-9-]{16,64}$/', $idempotencyKey)) {
+                        http_response_code(422);
                         echo json_encode([
                             'success' => false,
-                            'message' => 'Unable to save your response. Please try again.',
+                            'message' => 'Unable to verify this reply attempt. Please try again.',
                             'errors' => [],
                         ], JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
                         die;
+                    }
+                    $postdata['idempotency_key'] = $idempotencyKey;
+
+                    $existingRows = $response->query(
+                        "SELECT id, ticket_id, response, image, seen, date_created
+                         FROM ticket_responses
+                         WHERE ticket_id = :ticket_id AND created_by = :created_by AND idempotency_key = :idempotency_key
+                         LIMIT 1",
+                        ['ticket_id' => (int)$postdata['ticket_id'], 'created_by' => $user_id, 'idempotency_key' => $idempotencyKey]
+                    ) ?: [];
+                    if ($response->has_error) {
+                        error_log('[Tickets] Unable to check reply retry key: ' . $response->error);
+                        http_response_code(500);
+                        echo json_encode([
+                            'success' => false,
+                            'message' => 'Unable to verify whether your reply was already saved.',
+                            'errors' => [],
+                        ], JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
+                        die;
+                    }
+                    $existingResponse = $existingRows[0] ?? null;
+                    $useExistingResponse = static function(object $savedResponse) use (&$postdata): void {
+                        $postdata['id'] = (int)$savedResponse->id;
+                        $postdata['ticket_id'] = (int)$savedResponse->ticket_id;
+                        $postdata['response'] = (string)($savedResponse->response ?? '');
+                        $postdata['image'] = $savedResponse->image ?? '';
+                        $postdata['seen'] = (int)($savedResponse->seen ?? 0);
+                        $postdata['date_created'] = (string)($savedResponse->date_created ?? '');
+                    };
+                    if ($existingResponse) {
+                        $useExistingResponse($existingResponse);
+                    } else {
+                        $postdata['date_created'] = date("Y-m-d H:i:s");
+                        $maxResponseRows = $response->query(
+                            "SELECT COALESCE(MAX(id), 0) AS max_id FROM ticket_responses"
+                        ) ?: [];
+                        $postdata['id'] = max(
+                            time(),
+                            ((int)($maxResponseRows[0]->max_id ?? 0)) + 1
+                        );
+                        $postdata['seen'] = 0;
+
+                        $response->insert($postdata);
+                        if ($response->has_error && stripos($response->error, 'duplicate') !== false) {
+                            $maxResponseRows = $response->query(
+                                "SELECT COALESCE(MAX(id), 0) AS max_id FROM ticket_responses"
+                            ) ?: [];
+                            $postdata['id'] = ((int)($maxResponseRows[0]->max_id ?? 0)) + 1;
+                            $response->insert($postdata);
+                            if ($response->has_error && stripos($response->error, 'duplicate') !== false) {
+                                $insertError = $response->error;
+                                $savedRows = $response->query(
+                                    "SELECT id, ticket_id, response, image, seen, date_created
+                                     FROM ticket_responses
+                                     WHERE ticket_id = :ticket_id AND created_by = :created_by AND idempotency_key = :idempotency_key
+                                     LIMIT 1",
+                                    ['ticket_id' => (int)$postdata['ticket_id'], 'created_by' => $user_id, 'idempotency_key' => $idempotencyKey]
+                                ) ?: [];
+                                if (!empty($savedRows[0])) {
+                                    $useExistingResponse($savedRows[0]);
+                                } else {
+                                    $response->has_error = true;
+                                    $response->error = $insertError;
+                                }
+                            }
+                        }
+                        if ($response->has_error) {
+                            error_log('[Tickets] Unable to save response: ' . $response->error);
+                            http_response_code(500);
+                            echo json_encode([
+                                'success' => false,
+                                'message' => 'Unable to save your response. Please try again.',
+                                'errors' => [],
+                            ], JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
+                            die;
+                        }
                     }
                     $responseId = (int)$postdata['id'];
                     if ($responseId <= 0) {

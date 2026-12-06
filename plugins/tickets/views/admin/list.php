@@ -20,7 +20,13 @@
 			|| ($statusVal !== '' && $statusVal !== 'all')
 			|| ($activeView !== '' && $activeView !== 'all')
 			|| !empty(old_value('date_from','','get'))
-			|| !empty(old_value('date_to','','get'));
+			|| !empty(old_value('date_to','','get'))
+			|| !empty(old_value('priority','','get'))
+			|| !empty(old_value('assignee','','get'));
+		$hasAdvancedTicketFilters = !empty(old_value('date_from','','get'))
+			|| !empty(old_value('date_to','','get'))
+			|| in_array($priorityFilter, ['low', 'normal', 'high', 'urgent'], true)
+			|| !empty($assigneeFilter);
 	?>
 
 	<?php if($isAjax): ?>
@@ -181,9 +187,30 @@
 				</select>
 			</div>
 			<button class="btn btn-outline-secondary" type="button" id="tickets-reset-filters">Reset</button>
-			<details class="tickets-advanced-filters">
+			<details class="tickets-advanced-filters" <?=$hasAdvancedTicketFilters ? 'open' : ''?>>
 				<summary class="btn btn-outline-secondary">More filters</summary>
 				<div class="d-flex flex-wrap gap-2 mt-2">
+					<label class="input-group" style="width: 170px;">
+						<span class="input-group-text">Priority</span>
+						<select class="form-select" id="tickets-filter-priority" name="priority" aria-label="Filter by priority">
+							<option value="all" <?=($priorityFilter ?? 'all')==='all'?'selected':''?>>All</option>
+							<?php foreach(['low', 'normal', 'high', 'urgent'] as $priorityOption): ?>
+								<option value="<?=$priorityOption?>" <?=($priorityFilter ?? 'all')===$priorityOption?'selected':''?>><?=ucfirst($priorityOption)?></option>
+							<?php endforeach ?>
+						</select>
+					</label>
+					<label class="input-group" style="width: 230px;">
+						<span class="input-group-text">Assignee</span>
+						<select class="form-select" id="tickets-filter-assignee" name="assignee" aria-label="Filter by assignee">
+							<option value="">Anyone</option>
+							<?php foreach(($ticketFilterUsers ?? []) as $filterUser): ?>
+								<?php $filterUserId = (int)($filterUser->id ?? 0); ?>
+								<option value="<?=$filterUserId?>" <?=((int)($assigneeFilter ?: 0)===$filterUserId)?'selected':''?>>
+									<?=esc(trim((string)($filterUser->first_name ?? '') . ' ' . (string)($filterUser->last_name ?? '')) ?: 'User #' . $filterUserId)?>
+								</option>
+							<?php endforeach ?>
+						</select>
+					</label>
 					<label class="input-group" style="width: 170px;">
 						<span class="input-group-text">From</span>
 						<input type="date" class="form-control" id="tickets-filter-date-from" name="date_from" value="<?=old_value('date_from','','get')?>" aria-label="From date">
@@ -201,6 +228,25 @@
 							<option value="100" <?=$perPage==100?'selected':''?>>100</option>
 						</select>
 					</label>
+				</div>
+			</details>
+			<details class="tickets-notification-settings">
+				<summary class="btn btn-outline-secondary"><i class="fa-regular fa-bell me-1" aria-hidden="true"></i>Notifications</summary>
+				<div class="card card-body mt-2 p-3" style="min-width: min(90vw, 320px);">
+					<?=csrf()?>
+					<label class="form-check">
+						<input class="form-check-input" type="checkbox" data-ticket-notification-setting="notify_new_ticket">
+						<span class="form-check-label">Play sound for assigned tickets</span>
+					</label>
+					<label class="form-check">
+						<input class="form-check-input" type="checkbox" data-ticket-notification-setting="notify_new_reply">
+						<span class="form-check-label">Play sound for new replies</span>
+					</label>
+					<label class="form-check mb-0">
+						<input class="form-check-input" type="checkbox" data-ticket-notification-setting="sound_enabled">
+						<span class="form-check-label">Enable notification sounds</span>
+					</label>
+					<div class="small text-muted mt-2" data-ticket-notification-feedback role="status" aria-live="polite"></div>
 				</div>
 			</details>
 		</div>
@@ -257,6 +303,8 @@
 								<?php if ($preview !== ''): ?><div class="ticket-preview"><?=esc($preview)?></div><?php endif; ?>
 								<div class="small text-muted">Sent by: <?=esc(trim(($row->user_first_name ?? '') . ' ' . ($row->user_last_name ?? '')))?> <?=tickets_online_indicator_html($row->created_by ?? 0, $onlineUserIds ?? [])?></div>
 								<div class="small text-muted">Assigned to: <?=esc($assignedNamesLabel)?></div>
+								<div class="small text-muted">Priority: <?=esc(ucfirst((string)($row->priority ?? 'normal')))?></div>
+								<?php if (!empty($row->due_date)): ?><div class="small text-muted">Due: <?=esc(get_date_time($row->due_date))?></div><?php endif ?>
 								<div class="ticket-last-activity">Last activity: <?=esc($lastActivity)?></div>
 							</td>
 							<td class="d-lg-none">
@@ -330,8 +378,14 @@
 									<?php if (($row->unseen_responses ?? 0) > 0): ?>
 										<span class="badge fw-bolder rounded-pill ticket-unseen-count" data-notification-urgency="serious"><?= (int)$row->unseen_responses ?> new replies</span>
 									<?php endif ?>
+									<?php
+										$priorityClasses = ['low' => 'text-bg-light', 'normal' => 'text-bg-info', 'high' => 'text-bg-warning', 'urgent' => 'text-bg-danger'];
+										$rowPriority = strtolower((string)($row->priority ?? 'normal'));
+									?>
+									<span class="badge rounded-pill <?=esc($priorityClasses[$rowPriority] ?? 'text-bg-info')?>"><?=esc(ucfirst($rowPriority))?></span>
 								</div>
 								<?php if ($preview !== ''): ?><div class="ticket-preview"><?=esc($preview)?></div><?php endif; ?>
+								<?php if (!empty($row->due_date)): ?><div class="small text-muted mt-1"><i class="fa-regular fa-calendar me-1" aria-hidden="true"></i>Due <?=esc(get_date_time($row->due_date))?></div><?php endif ?>
 							</td>
 							<td class="large-screen d-none d-lg-table-cell">
 								<div class="ticket-parties">
@@ -404,6 +458,18 @@
 						} else {
 							u.searchParams.set(k, String(v));
 						}
+					});
+
+					document.addEventListener('change', function(e){
+						const filter = e.target.closest('#tickets-filter-priority, #tickets-filter-assignee');
+						if (!filter) return;
+						const priority = document.getElementById('tickets-filter-priority');
+						const assignee = document.getElementById('tickets-filter-assignee');
+						fetchAndReplace(buildUrl({
+							priority: priority && priority.value !== 'all' ? priority.value : null,
+							assignee: assignee ? assignee.value : null,
+							page: 1
+						}));
 					});
 				}
 				return u;
@@ -491,6 +557,7 @@
 						renderPager();
 						if (shell) shell.removeAttribute('aria-busy');
 						if (feedback) feedback.textContent = 'Ticket list updated.';
+						if (typeof window.__ticketsLoadNotificationPreferences === 'function') window.__ticketsLoadNotificationPreferences();
 						window.setTimeout(() => {
 							if (feedback) {
 								feedback.textContent = '';
@@ -552,7 +619,7 @@
 				const btn = e.target.closest('#tickets-reset-filters');
 				if (!btn) return;
 				e.preventDefault();
-				const u = buildUrl({ find: null, status: null, date_from: null, date_to: null, view: 'all', page: 1 });
+				const u = buildUrl({ find: null, status: null, priority: null, assignee: null, date_from: null, date_to: null, view: 'all', page: 1 });
 				fetchAndReplace(u);
 			});
 
@@ -566,6 +633,8 @@
 				const statusSel = document.getElementById('tickets-filter-status');
 				const df = document.getElementById('tickets-filter-date-from');
 				const dt = document.getElementById('tickets-filter-date-to');
+				const priority = document.getElementById('tickets-filter-priority');
+				const assignee = document.getElementById('tickets-filter-assignee');
 				const u = buildUrl({
 					find: find,
 					page: 1,
@@ -573,6 +642,8 @@
 					status: statusSel ? statusSel.value : null,
 					date_from: df ? df.value : null,
 					date_to: dt ? dt.value : null,
+					priority: priority && priority.value !== 'all' ? priority.value : null,
+					assignee: assignee ? assignee.value : null,
 				});
 				fetchAndReplace(u);
 			});

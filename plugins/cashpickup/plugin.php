@@ -1155,6 +1155,42 @@ add_action('basic-admin_main_content',function(){
 					header('Location: '. ROOT .'/'.$admin_route.'/'.$plugin_route.'/view/'.$receiveRow->id);
 					die;
 				}
+				if ($isCreditPayout) {
+					try {
+						$pendingCheckDb = new \Core\Database;
+						$pendingCreditPayout = $pendingCheckDb->query(
+							"SELECT id
+							 FROM cashpickups
+							 WHERE (deleted IS NULL OR deleted = 0)
+							 AND LOWER(TRIM(COALESCE(transaction_side,''))) = 'pay'
+							 AND receive_id = :receive_id
+							 AND (
+								LOWER(TRIM(COALESCE(approval_status,''))) IN ('pending','draft')
+								OR (
+									TRIM(COALESCE(approval_status,'')) = ''
+									AND LOWER(TRIM(COALESCE(transaction_status,''))) LIKE 'pending%'
+								)
+							 )
+							 AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+							 AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+							 LIMIT 1",
+							['receive_id' => (int)($receiveRow->id ?? 0)]
+						);
+						if ($pendingCheckDb->has_error) {
+							throw new \RuntimeException('Unable to verify pending credit payout.');
+						}
+						if (!empty($pendingCreditPayout)) {
+							$ses->set('error', 'A payout for this credit is already submitted and awaiting approval.');
+							header('Location: '. ROOT .'/'.$admin_route.'/'.$plugin_route.'/view/'.$receiveRow->id);
+							die;
+						}
+					} catch (\Throwable $e) {
+						error_log('[cashpickup] Unable to check pending credit payout: ' . $e->getMessage());
+						$ses->set('error', 'Unable to verify whether this credit payout is already awaiting approval. Please try again.');
+						header('Location: '. ROOT .'/'.$admin_route.'/'.$plugin_route.'/view/'.$receiveRow->id);
+						die;
+					}
+				}
 				$payout_mode = true;
 				$payouts = [];
 				$remaining_balance = 0;

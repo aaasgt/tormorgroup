@@ -22,6 +22,7 @@ class Ticket_response extends Model
 		'image',
 		'response',
 		'created_by',
+		'idempotency_key',
 		'date_created',
 ];
 	

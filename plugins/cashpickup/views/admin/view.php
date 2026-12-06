@@ -15,6 +15,7 @@
 	if ($approvalStatus === '') $approvalStatus = 'pending';
 	$cancelStatuses = $approvalStatus . ' ' . strtolower(trim((string)($row->transaction_status ?? '')));
 	$isCancelledCashpickup = preg_match('/cancelled|canceled/i', $cancelStatuses) === 1;
+	$isTerminalCashpickup = preg_match('/denied|deny|rejected|reject|declined|decline|cancelled|canceled|reversed/i', $cancelStatuses) === 1;
 	$canCancelCashpickup = !$isModal && user_can('is_admin')
 		&& !$isCancelledCashpickup
 		&& preg_match('/denied|deny|rejected|reject|declined|decline/i', $cancelStatuses) !== 1;
@@ -1042,7 +1043,7 @@
 		<a class="btn btn-outline-primary cashpickup-view-export" title="Export CSV" aria-label="Export CSV" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export?<?=http_build_query(['resource' => 'view', 'id' => (int)($row->id ?? 0), 'format' => 'csv'])?>"><i class="fa-solid fa-file-csv" aria-hidden="true"></i></a>
 	<?php endif; ?>
 	<a class="btn btn-outline-secondary" href="<?=esc($backUrl)?>" data-cashpickup-return-link><i class="fa fa-chevron-left"></i> Back</a>
-	<?php if(!$isModal && $canEditCashpickup && !in_array($approvalStatus, ['denied','reversed'], true) && !($side === 'receive' && $fullyPaid)): ?>
+	<?php if(!$isModal && $canEditCashpickup && !$isTerminalCashpickup && !($side === 'receive' && $fullyPaid)): ?>
 		<a class="btn btn-danger" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/edit/<?=$row->id?>"><i class="fa fa-pen"></i> Edit</a>
 	<?php endif; ?>
 	</div>

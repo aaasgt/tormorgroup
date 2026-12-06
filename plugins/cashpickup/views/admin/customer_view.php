@@ -241,6 +241,78 @@
 	$activityTotalRows = count($statementRows);
 	$activityRows = array_slice($statementRows, $offset, $limit);
 	$totalRows = $activityTotalRows;
+	$creditPayoutActionById = [];
+	$creditReceiveIds = [];
+	foreach ($activityRows as $activityRow) {
+		if ((string)($activityRow->entry_type ?? '') === 'credit_issued'
+			&& (int)($activityRow->id ?? 0) > 0) {
+			$creditReceiveIds[] = (int)$activityRow->id;
+		}
+	}
+	if ($creditReceiveIds) {
+		$creditIdParams = [];
+		$creditIdPlaceholders = [];
+		foreach (array_values(array_unique($creditReceiveIds)) as $index => $creditReceiveId) {
+			$key = 'credit_receive_' . $index;
+			$creditIdPlaceholders[] = ':' . $key;
+			$creditIdParams[$key] = $creditReceiveId;
+		}
+		try {
+			$creditPayoutRows = $db->query(
+				"SELECT r.id, r.assigned_user_id,
+				        EXISTS (
+							SELECT 1
+							FROM cashpickups pending_credit_payout
+							WHERE (pending_credit_payout.deleted IS NULL OR pending_credit_payout.deleted = 0)
+							AND LOWER(TRIM(COALESCE(pending_credit_payout.transaction_side,''))) = 'pay'
+							AND pending_credit_payout.receive_id = r.id
+							AND (
+								LOWER(TRIM(COALESCE(pending_credit_payout.approval_status,''))) IN ('pending','draft')
+								OR (
+									TRIM(COALESCE(pending_credit_payout.approval_status,'')) = ''
+									AND LOWER(TRIM(COALESCE(pending_credit_payout.transaction_status,''))) LIKE 'pending%'
+								)
+							)
+							AND LOWER(TRIM(COALESCE(pending_credit_payout.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+							AND LOWER(TRIM(COALESCE(pending_credit_payout.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+						) AS has_pending_payout,
+				        GREATEST(0, COALESCE(r.amount_involved,0) - COALESCE(p.paid_gross,0)) AS remaining
+				 FROM cashpickups r
+				 LEFT JOIN (
+					SELECT receive_id,
+					       SUM(COALESCE(amount_paid_out,0) + COALESCE(pickup_charge,0)) AS paid_gross
+					FROM cashpickups
+					WHERE (deleted IS NULL OR deleted = 0)
+					AND LOWER(TRIM(COALESCE(transaction_side,''))) = 'pay'
+					AND (
+						approval_status IS NULL
+						OR approval_status = ''
+						OR LOWER(approval_status) IN ('approved','pending')
+					)
+					AND transaction_status = 'Approved'
+					AND confirmed_by IS NOT NULL AND confirmed_by != ''
+					AND COALESCE(amount_paid_out,0) > 0
+					GROUP BY receive_id
+				 ) p ON p.receive_id = r.id
+				 WHERE (r.deleted IS NULL OR r.deleted = 0)
+				 AND r.id IN (" . implode(',', $creditIdPlaceholders) . ')',
+				$creditIdParams
+			);
+			if ($db->has_error) {
+				throw new \RuntimeException('Unable to verify assigned credit payout balances.');
+			}
+			foreach ($creditPayoutRows ?: [] as $creditPayoutRow) {
+				$creditPayoutActionById[(int)($creditPayoutRow->id ?? 0)] = [
+					'assigned_user_id' => (int)($creditPayoutRow->assigned_user_id ?? 0),
+					'has_pending_payout' => (bool)($creditPayoutRow->has_pending_payout ?? false),
+					'remaining' => (float)($creditPayoutRow->remaining ?? 0),
+				];
+			}
+		} catch (\Throwable $e) {
+			error_log('[cashpickup] Unable to load customer credit payout actions: ' . $e->getMessage());
+			$creditPayoutActionById = [];
+		}
+	}
 
 	list($txMatchSql, $txParams) = \CashpickupLedger\build_customer_match_sql($customerId, $phone, $idNumber, 'm', 'customer_tx');
 	$txConditions = ['m.deleted = 0', "LOWER(m.transaction_side) = 'receive'", $txMatchSql];
@@ -728,7 +800,8 @@
 										<?php if($canAssignThis): ?>
 											<a class="btn btn-icon btn-info" title="Assign" href="<?=$isCreditPayout ? ROOT.'/'.$admin_route.'/'.$plugin_route.'/view/'.esc((string)($tx->id ?? 0)).'#transfer' : ROOT.'/'.$admin_route.'/'.$plugin_route.'/customer/'.esc((string)$customerId).'#withdraw-section'?>"><i class="fa fa-user-plus"></i></a>
 										<?php endif; ?>
-										<?php if($approvalStatusRaw === 'approved' && !$fullyPaid && $canEditCashpickup): ?>
+										<?php if($approvalStatusRaw === 'approved' && !$fullyPaid && $canEditCashpickup
+											&& preg_match('/denied|deny|rejected|reject|declined|decline|cancelled|canceled|reversed/i', $approvalStatusRaw . ' ' . strtolower(trim((string)($tx->transaction_status ?? '')))) !== 1): ?>
 											<a class="btn btn-icon btn-outline-secondary" title="Edit" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/edit/<?=esc((string)($tx->id ?? 0))?>"><i class="fa fa-pen"></i></a>
 										<?php endif; ?>
 									</td>
@@ -749,7 +822,7 @@
 		<?php
 	};
 
-	$renderTxResults = function() use ($txRows, $admin_route, $plugin_route, $customerId, $user_id, $totalRows, $limit, $pager, $canApproveDeny) {
+	$renderTxResults = function() use ($txRows, $admin_route, $plugin_route, $customerId, $user_id, $totalRows, $limit, $pager, $canApproveDeny, $canWithdraw, $creditPayoutActionById) {
 		$totalPages = (int)ceil(((float)$totalRows) / max(1, (int)$limit));
 		$csrfField = csrf();
 		$typeLabels = [
@@ -800,6 +873,15 @@
 								&& ($approvalAssigneeId <= 0 || $approvalAssigneeId === $user_id)
 								&& ($approvalStatus === 'pending'
 									|| ($approvalStatus === '' && strpos($transactionStatus, 'pending') === 0));
+							$creditPayoutAction = $creditPayoutActionById[$recordId] ?? [];
+							$canPayCreditPayout = $canWithdraw
+								&& $type === 'credit_issued'
+								&& $recordId > 0
+								&& (int)($creditPayoutAction['assigned_user_id'] ?? 0) === $user_id
+								&& empty($creditPayoutAction['has_pending_payout'])
+								&& (float)($creditPayoutAction['remaining'] ?? 0) > 0.00001
+								&& in_array($approvalStatus, ['approved', 'acknowledged'], true)
+								&& in_array($transactionStatus, ['', 'approved', 'pending payout'], true);
 						?>
 						<article class="card mb-2 cashpickup-activity-card">
 							<div class="card-body p-3">
@@ -835,6 +917,11 @@
 												<button class="btn btn-sm btn-success" type="submit"><i class="fa fa-check me-1"></i> Approve</button>
 											</form>
 											<button class="btn btn-sm btn-outline-danger" type="button" data-cashpickup-reject data-deny-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=$recordId?>" data-transaction-id="<?=esc((string)$recordId)?>" data-customer-id="<?=esc((string)$customerId)?>"><i class="fa fa-times me-1"></i> Reject</button>
+										<?php endif; ?>
+										<?php if($canPayCreditPayout): ?>
+											<a class="btn btn-sm btn-warning" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/payout/<?=$recordId?>">
+												<i class="fa-solid fa-hand-holding-dollar me-1" aria-hidden="true"></i>Pay credit payout
+											</a>
 										<?php endif; ?>
 										<?php if($relatedId > 0): ?>
 											<a class="btn btn-sm btn-outline-primary" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$relatedId?>"><i class="fa fa-arrow-up-right-from-square me-1"></i> Details</a>
@@ -889,6 +976,15 @@
 										&& ($approvalAssigneeId <= 0 || $approvalAssigneeId === $user_id)
 										&& ($approvalStatus === 'pending'
 											|| ($approvalStatus === '' && strpos($transactionStatus, 'pending') === 0));
+									$creditPayoutAction = $creditPayoutActionById[$recordId] ?? [];
+									$canPayCreditPayout = $canWithdraw
+										&& $type === 'credit_issued'
+										&& $recordId > 0
+										&& (int)($creditPayoutAction['assigned_user_id'] ?? 0) === $user_id
+										&& empty($creditPayoutAction['has_pending_payout'])
+										&& (float)($creditPayoutAction['remaining'] ?? 0) > 0.00001
+										&& in_array($approvalStatus, ['approved', 'acknowledged'], true)
+										&& in_array($transactionStatus, ['', 'approved', 'pending payout'], true);
 								?>
 								<tr>
 									<td class="text-nowrap">
@@ -922,6 +1018,11 @@
 												<button class="btn btn-sm btn-success" type="submit" title="Approve" aria-label="Approve"><i class="fa fa-check me-1" aria-hidden="true"></i>Approve</button>
 											</form>
 											<button class="btn btn-sm btn-outline-danger" type="button" title="Reject" aria-label="Reject" data-cashpickup-reject data-deny-url="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/deny/<?=$recordId?>" data-transaction-id="<?=esc((string)$recordId)?>" data-customer-id="<?=esc((string)$customerId)?>"><i class="fa fa-times me-1" aria-hidden="true"></i>Reject</button>
+										<?php endif; ?>
+										<?php if($canPayCreditPayout): ?>
+											<a class="btn btn-sm btn-warning" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/payout/<?=$recordId?>" title="Pay this assigned credit payout">
+												<i class="fa-solid fa-hand-holding-dollar me-1" aria-hidden="true"></i>Pay credit payout
+											</a>
 										<?php endif; ?>
 										<?php if(user_can('is_admin') && $recordId > 0 && !preg_match('/denied|rejected|cancelled|canceled/i', $approvalStatus . ' ' . $transactionStatus)): ?>
 											<button class="btn btn-sm btn-outline-danger" type="button" title="Cancel transaction" aria-label="Cancel transaction"
