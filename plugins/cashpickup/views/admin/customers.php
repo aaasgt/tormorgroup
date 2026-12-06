@@ -379,6 +379,92 @@ else:
 	$limit = $limit > 0 ? min(200, $limit) : 10;
 	$pager = new \Core\Pager($limit);
 	$offset = $pager->offset;
+	$lastPendingActivitySql = "GREATEST(
+		COALESCE((
+			SELECT MAX(cp_pending.date_created)
+			FROM cashpickups cp_pending
+			WHERE (cp_pending.deleted IS NULL OR cp_pending.deleted = 0)
+			AND cp_pending.customer_id = c.id
+			AND (
+				cp_pending.customer_assignment_id IS NULL
+				OR NOT EXISTS (
+					SELECT 1 FROM cashpickup_customer_assignments ca_cancelled
+					WHERE ca_cancelled.id = cp_pending.customer_assignment_id
+					AND LOWER(TRIM(COALESCE(ca_cancelled.status,''))) = 'cancelled'
+				)
+			)
+			AND (LOWER(TRIM(COALESCE(cp_pending.transaction_status,''))) LIKE 'pending%'
+				OR LOWER(TRIM(COALESCE(cp_pending.approval_status,''))) LIKE 'pending%')
+		), '1000-01-01 00:00:00'),
+		COALESCE((
+			SELECT MAX(ca_pending.date_created)
+			FROM cashpickup_customer_assignments ca_pending
+			WHERE ca_pending.customer_id = c.id
+			AND LOWER(TRIM(COALESCE(ca_pending.status,''))) = 'active'
+			AND GREATEST(0, ca_pending.amount - {$pendingAssignmentUsedSql}) > 0.00001
+		), '1000-01-01 00:00:00')
+	)";
+	$attentionActivitySql = "'1000-01-01 00:00:00'";
+	$customerPendingActivitySql = "'1000-01-01 00:00:00'";
+	$negativeBalanceActivitySql = "'1000-01-01 00:00:00'";
+	if ($canReviewCustomers) {
+		$customerPendingActivitySql = "CASE
+			WHEN LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft')
+			THEN GREATEST(
+				COALESCE(c.date_created, '1000-01-01 00:00:00'),
+				COALESCE(c.date_updated, '1000-01-01 00:00:00')
+			)
+			ELSE '1000-01-01 00:00:00'
+		END";
+		$negativeBalanceActivitySql = "CASE
+			WHEN COALESCE(customer_balance.cash_balance,0) < -0.00001
+			THEN COALESCE((
+				SELECT MAX(cp_negative_balance_attention.date_created)
+				FROM cashpickups cp_negative_balance_attention
+				WHERE (cp_negative_balance_attention.deleted IS NULL OR cp_negative_balance_attention.deleted = 0)
+				AND cp_negative_balance_attention.customer_id = c.id
+				AND LOWER(TRIM(COALESCE(cp_negative_balance_attention.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				AND LOWER(TRIM(COALESCE(cp_negative_balance_attention.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+			), '1000-01-01 00:00:00')
+			ELSE '1000-01-01 00:00:00'
+		END";
+		$attentionActivitySql = "GREATEST({$lastPendingActivitySql}, {$customerPendingActivitySql}, {$negativeBalanceActivitySql})";
+	} else {
+		$attentionActivitySql = "GREATEST(
+			COALESCE((
+				SELECT MAX(cp_assigned_attention.date_created)
+				FROM cashpickups cp_assigned_attention
+				WHERE (cp_assigned_attention.deleted IS NULL OR cp_assigned_attention.deleted = 0)
+				AND cp_assigned_attention.customer_id = c.id
+				AND cp_assigned_attention.assigned_user_id = {$sessionUserId}
+				AND LOWER(TRIM(COALESCE(cp_assigned_attention.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				AND LOWER(TRIM(COALESCE(cp_assigned_attention.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				AND (
+					{$pendingTransactionTaskSql('cp_assigned_attention')}
+					OR COALESCE(customer_balance.cash_balance,0) < -0.00001
+				)
+			), '1000-01-01 00:00:00'),
+			COALESCE((
+				SELECT MAX(ca_assigned_attention.date_created)
+				FROM cashpickup_customer_assignments ca_assigned_attention
+				WHERE ca_assigned_attention.customer_id = c.id
+				AND ca_assigned_attention.assigned_user_id = {$sessionUserId}
+				AND LOWER(TRIM(COALESCE(ca_assigned_attention.status,''))) = 'active'
+				AND GREATEST(0, ca_assigned_attention.amount - {$workerAssignmentUsedSql}) > 0.00001
+			), '1000-01-01 00:00:00'),
+			CASE
+				WHEN c.created_by = '{$sessionUserId}'
+				 AND LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft')
+				THEN GREATEST(
+					COALESCE(c.date_created, '1000-01-01 00:00:00'),
+					COALESCE(c.date_updated, '1000-01-01 00:00:00')
+				)
+				ELSE '1000-01-01 00:00:00'
+			END
+		)";
+	}
+	$customerAttentionOrderSql = "CASE WHEN attention_activity > '1000-01-01 00:00:00' THEN 0 ELSE 1 END,
+			          attention_activity DESC,";
 	$activePaidOutExpr = "(CASE
 		WHEN LOWER(transaction_side) = 'pay'
 			AND LOWER(COALESCE(transaction_status,'')) = 'approved'
@@ -441,33 +527,10 @@ else:
 			              AND cp.customer_id = c.id
 			        ), c.date_created) AS last_tx,
 			        ({$visibleAttentionCondition}) AS requires_attention,
+			        ({$attentionActivitySql}) AS attention_activity,
 			        COALESCE(credit_summary.credit_outstanding,0) AS credit_outstanding,
 			        COALESCE(credit_summary.credit_balance_debit,0) AS credit_balance_debit,
-			        GREATEST(
-			            COALESCE((
-			                SELECT MAX(cp_pending.date_created)
-			                FROM cashpickups cp_pending
-			                WHERE (cp_pending.deleted IS NULL OR cp_pending.deleted = 0)
-			                  AND cp_pending.customer_id = c.id
-			                  AND (
-			                      cp_pending.customer_assignment_id IS NULL
-			                      OR NOT EXISTS (
-			                          SELECT 1 FROM cashpickup_customer_assignments ca_cancelled
-			                          WHERE ca_cancelled.id = cp_pending.customer_assignment_id
-			                            AND LOWER(TRIM(COALESCE(ca_cancelled.status,''))) = 'cancelled'
-			                      )
-			                  )
-			                  AND (LOWER(TRIM(COALESCE(cp_pending.transaction_status,''))) LIKE 'pending%'
-			                       OR LOWER(TRIM(COALESCE(cp_pending.approval_status,''))) LIKE 'pending%')
-			            ), '1000-01-01 00:00:00'),
-			            COALESCE((
-			                SELECT MAX(ca_pending.date_created)
-			                FROM cashpickup_customer_assignments ca_pending
-			                WHERE ca_pending.customer_id = c.id
-			                  AND LOWER(TRIM(COALESCE(ca_pending.status,''))) = 'active'
-			                  AND GREATEST(0, ca_pending.amount - {$pendingAssignmentUsedSql}) > 0.00001
-			            ), '1000-01-01 00:00:00')
-			        ) AS last_pending_activity,
+			        ({$lastPendingActivitySql}) AS last_pending_activity,
 			        COALESCE(c.date_updated, c.date_created) AS last_updated
 			 FROM cashpickup_customers c
 			 LEFT JOIN users creator ON creator.id = CAST(NULLIF(c.created_by,'') AS UNSIGNED)
@@ -477,8 +540,7 @@ else:
 			 {$where}
 			 ORDER BY
 			          requires_attention DESC,
-			          CASE WHEN last_pending_activity > '1000-01-01 00:00:00' THEN 0 ELSE 1 END,
-			          last_pending_activity DESC,
+			          {$customerAttentionOrderSql}
 			          CASE WHEN LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft') THEN 0 ELSE 1 END,
 			          COALESCE(c.date_created,'1000-01-01') DESC,
 			          (COALESCE(c.full_name,'') = '') ASC,
