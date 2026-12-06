@@ -1,4 +1,8 @@
-<?php if(user_can('view_wallet_details')): ?>
+<?php
+require_once dirname(__DIR__, 3) . '/helpers/cashdrawer-pdf-access.php';
+$hideCashdrawerPdf = operations_account_cashdrawer_pdf_is_restricted();
+if(user_can('view_wallet_details')):
+?>
 <style>
     .cashdrawer-container {
         background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
@@ -309,9 +313,11 @@
                 <i class="fa fa-clock"></i>
                 <span id="draft-pending-count">0</span> Pending/Draft
             </button>
-            <button class="btn-modern btn-export" onclick="exportCashdrawerPDF(<?= htmlspecialchars($row->id) ?>)">
-                <i class="fa fa-file-pdf"></i> Export PDF
-            </button>
+            <?php if (!$hideCashdrawerPdf): ?>
+                <button class="btn-modern btn-export" onclick="exportCashdrawerPDF(<?= htmlspecialchars($row->id) ?>)">
+                    <i class="fa fa-file-pdf"></i> Export PDF
+                </button>
+            <?php endif; ?>
         </div>
     </div>
 

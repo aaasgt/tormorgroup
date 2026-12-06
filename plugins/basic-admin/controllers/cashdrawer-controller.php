@@ -1,6 +1,7 @@
 <?php
 require_once dirname(__DIR__, 2) . '/users-manager/helpers/shared-account-assignments.php';
 require_once dirname(__DIR__, 2) . '/vaults/helpers/momopay.php';
+require_once dirname(__DIR__, 2) . '/operations_account/helpers/cashdrawer-pdf-access.php';
 
 // Set timezone to Accra
 
@@ -876,6 +877,7 @@ try {
         // Prefer userId from JSON, but fall back to logged-in session id
 
         $session = get_session();
+        $isCashdrawerPdfAgent = operations_account_cashdrawer_pdf_is_restricted();
 
         $requestedDrawerId = isset($rawData['drawerId']) ? (int)$rawData['drawerId'] : 0;
         $jsonUserId = isset($rawData['userId']) ? (int)$rawData['userId'] : 0;
@@ -2393,7 +2395,8 @@ try {
                     $statementKeyAttribute = htmlspecialchars($statementKey, ENT_QUOTES, 'UTF-8');
                     $statementQuery = 'channel_type=cash&amp;channel_key=' . rawurlencode($statementKey);
                     $statementBase = ROOT . '/admin/operations_accounts/';
-                    $statementActions = "<div class='cashdrawer-statement-actions'><button class='btn btn-sm btn-outline-primary basic-admin-view-channel-statement' type='button' data-drawer-id='{$drawerId}' data-channel-type='cash' data-channel-key='{$statementKeyAttribute}'><i class='fa fa-eye' aria-hidden='true'></i> View</button><a class='btn btn-sm btn-outline-danger' href='{$statementBase}export_channel_statement_pdf/{$drawerId}?{$statementQuery}' target='_blank' rel='noopener'><i class='fa fa-file-pdf' aria-hidden='true'></i> PDF</a></div>";
+                    $statementPdfAction = $isCashdrawerPdfAgent ? '' : "<a class='btn btn-sm btn-outline-danger' href='{$statementBase}export_channel_statement_pdf/{$drawerId}?{$statementQuery}' target='_blank' rel='noopener'><i class='fa fa-file-pdf' aria-hidden='true'></i> PDF</a>";
+                    $statementActions = "<div class='cashdrawer-statement-actions'><button class='btn btn-sm btn-outline-primary basic-admin-view-channel-statement' type='button' data-drawer-id='{$drawerId}' data-channel-type='cash' data-channel-key='{$statementKeyAttribute}'><i class='fa fa-eye' aria-hidden='true'></i> View</button>{$statementPdfAction}</div>";
 
                     $html .= "<tr class='cashdrawer-channel-row {$rowClass}' style='border-bottom: 1px solid var(--bs-border-color);'>
 
@@ -2481,7 +2484,8 @@ try {
                     $statementKeyAttribute = htmlspecialchars($statementKey, ENT_QUOTES, 'UTF-8');
                     $statementQuery = 'channel_type=ecash&amp;channel_key=' . rawurlencode($statementKey);
                     $statementBase = ROOT . '/admin/operations_accounts/';
-                    $statementActions = "<div class='cashdrawer-statement-actions'><button class='btn btn-sm btn-outline-primary basic-admin-view-channel-statement' type='button' data-drawer-id='{$drawerId}' data-channel-type='ecash' data-channel-key='{$statementKeyAttribute}'><i class='fa fa-eye' aria-hidden='true'></i> View</button><a class='btn btn-sm btn-outline-danger' href='{$statementBase}export_channel_statement_pdf/{$drawerId}?{$statementQuery}' target='_blank' rel='noopener'><i class='fa fa-file-pdf' aria-hidden='true'></i> PDF</a></div>";
+                    $statementPdfAction = $isCashdrawerPdfAgent ? '' : "<a class='btn btn-sm btn-outline-danger' href='{$statementBase}export_channel_statement_pdf/{$drawerId}?{$statementQuery}' target='_blank' rel='noopener'><i class='fa fa-file-pdf' aria-hidden='true'></i> PDF</a>";
+                    $statementActions = "<div class='cashdrawer-statement-actions'><button class='btn btn-sm btn-outline-primary basic-admin-view-channel-statement' type='button' data-drawer-id='{$drawerId}' data-channel-type='ecash' data-channel-key='{$statementKeyAttribute}'><i class='fa fa-eye' aria-hidden='true'></i> View</button>{$statementPdfAction}</div>";
 
                     $html .= "<tr class='cashdrawer-channel-row {$rowClass}' style='border-bottom: 1px solid var(--bs-border-color);'>
 

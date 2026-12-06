@@ -1,4 +1,6 @@
 <?php
+require_once dirname(__DIR__, 3) . '/helpers/cashdrawer-pdf-access.php';
+$hideCashdrawerPdf = operations_account_cashdrawer_pdf_is_restricted();
 $statement = is_array($channelStatement ?? null) ? $channelStatement : [];
 $allEntries = $statement['entries'] ?? [];
 $currency = ($statement['channel_type'] ?? '') === 'cash' && ($statement['channel_key'] ?? '') === 'CASH-CFA' ? 'CFA' : 'GHS';
@@ -311,7 +313,7 @@ $statementQuery = http_build_query($statementQueryParams);
 					: 'Cashdrawer owner: ' . $escape($statement['owner_name'] ?? '') . ' · Includes previous cashdrawers' ?>
 			</div>
 		</div>
-		<?php if (!$isPdfExport): ?>
+		<?php if (!$isPdfExport && !$hideCashdrawerPdf): ?>
 			<nav class="channel-statement-actions" aria-label="Statement actions">
 				<a class="btn btn-sm btn-danger" href="<?= $escape($baseRoute . '/export_channel_statement_pdf/' . (int)($statement['drawer_id'] ?? 0) . '?' . $statementQuery) ?>" target="_blank" rel="noopener">
 					<i class="fa fa-file-pdf me-1" aria-hidden="true"></i> Export PDF

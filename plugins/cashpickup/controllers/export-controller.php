@@ -28,8 +28,18 @@ foreach ([
 	}
 }
 
-$resource = strtolower(trim((string)($_GET['resource'] ?? 'list')));
+$pathResource = strtolower(trim((string)(URL(3) ?? '')));
+$queryResource = strtolower(trim((string)($_GET['resource'] ?? 'list')));
+$resource = $pathResource !== '' ? $pathResource : $queryResource;
 $format = strtolower(trim((string)($_GET['format'] ?? 'xlsx')));
+$resource = [
+	'cashpickup' => 'list',
+	'cashpickups' => 'list',
+	'cashpickup_list' => 'list',
+	'receive' => 'list',
+	'receives' => 'list',
+	'transactions' => 'list',
+][$resource] ?? $resource;
 
 $db = new \Core\Database;
 \CashpickupLedger\ensure_cashpickup_credit_schema($db);
@@ -76,7 +86,7 @@ $getOrg = function() use ($db): array {
 	return $org;
 };
 
-$orgHeaderHtml = function(array $org) use ($escape): string {
+$orgHeaderHtml = function(array $org, bool $statementStyle = false) use ($escape): string {
 	$lines = [];
 	if (trim((string)($org['title'] ?? '')) !== '') $lines[] = $escape($org['title']);
 	$contacts = [];
@@ -85,22 +95,35 @@ $orgHeaderHtml = function(array $org) use ($escape): string {
 	if (!empty($contacts)) $lines[] = implode(' | ', $contacts);
 	if (trim((string)($org['sim'] ?? '')) !== '') $lines[] = 'Sim: ' . $escape($org['sim']);
 
-	$logo = trim((string)($org['logo'] ?? ''));
-	$logoDataUri = app_pdf_image_data_uri($logo);
-	if ($logoDataUri === '') {
-		foreach ([
-			defined('APP_LOGO2') ? (string)APP_LOGO2 : '',
-			defined('APP_LOGO') ? (string)APP_LOGO : '',
-		] as $fallbackLogo) {
-			$logoDataUri = app_pdf_image_data_uri($fallbackLogo);
-			if ($logoDataUri !== '') {
-				break;
-			}
+	$logoDataUri = '';
+	foreach ([
+		defined('APP_LOGO2') ? (string)APP_LOGO2 : '',
+		defined('APP_LOGO') ? (string)APP_LOGO : '',
+		(string)($org['logo'] ?? ''),
+	] as $logoSource) {
+		$logoDataUri = app_pdf_image_data_uri($logoSource);
+		if ($logoDataUri !== '') {
+			break;
 		}
 	}
 	$logoHtml = $logoDataUri !== ''
-		? '<img src="' . $escape($logoDataUri) . '" style="height:48px;max-width:96px;object-fit:contain;">'
+		? ($statementStyle
+			? '<img class="cashpickup-brand-logo" src="' . $escape($logoDataUri) . '" alt="">'
+			: '<img src="' . $escape($logoDataUri) . '" style="height:48px;max-width:96px;object-fit:contain;">')
 		: '';
+
+	if ($statementStyle) {
+		$out = '<table class="cashpickup-brand-table" cellspacing="0" cellpadding="0"><tr>';
+		$out .= '<td class="cashpickup-brand-logo-cell">' . $logoHtml . '</td>';
+		$out .= '<td class="cashpickup-brand-details">';
+		$out .= '<div class="cashpickup-brand-name">' . $escape((string)($org['name'] ?? '')) . '</div>';
+		foreach ($lines as $line) {
+			$out .= '<div class="cashpickup-brand-detail">' . $line . '</div>';
+		}
+		$out .= '</td><td class="cashpickup-report-label">CUSTOMER STATEMENT</td>';
+		$out .= '</tr></table>';
+		return $out;
+	}
 
 	$out = '<table width="100%" cellspacing="0" cellpadding="0" style="border-bottom:1px solid #ddd;padding-bottom:8px;margin-bottom:10px">';
 	$out .= '<tr>';
@@ -189,7 +212,7 @@ $sendXlsx = function(string $filename, string $sheetName, array $headers, array 
 	exit;
 };
 
-$sendPdf = function(string $filename, string $title, string $html) {
+$sendPdf = function(string $filename, string $title, string $html, string $orientation = 'portrait') {
 	if (!class_exists(\Dompdf\Dompdf::class)) {
 		throw new \RuntimeException('Dompdf library is missing.');
 	}
@@ -202,7 +225,7 @@ $sendPdf = function(string $filename, string $title, string $html) {
 	$dompdf = new \Dompdf\Dompdf($options);
 	$dompdf->addInfo('Title', $title);
 	$dompdf->loadHtml($html, 'UTF-8');
-	$dompdf->setPaper('A4');
+	$dompdf->setPaper('A4', $orientation);
 	$dompdf->render();
 	$dompdf->stream($filename, ['Attachment' => true]);
 	exit;
@@ -334,6 +357,43 @@ $customersFetch = function() use ($db): array {
 	$params = [];
 	$conditions = ['c.deleted = 0'];
 	$find = trim((string)($_GET['find'] ?? ''));
+	$tab = strtolower(trim((string)($_GET['tab'] ?? 'customers')));
+	$status = strtolower(trim((string)($_GET['status'] ?? '')));
+	$dateFrom = trim((string)($_GET['date_from'] ?? ''));
+	$dateTo = trim((string)($_GET['date_to'] ?? ''));
+	if ($tab === 'new') {
+		$conditions[] = "LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft')";
+	}
+	if (in_array($status, ['pending', 'approved', 'denied'], true)) {
+		if ($status === 'pending') {
+			$conditions[] = "LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft')";
+		} else {
+			$conditions[] = "LOWER(COALESCE(c.approval_status,'approved')) = :customer_status";
+			$params['customer_status'] = $status;
+		}
+	}
+	if ($dateFrom !== '' || $dateTo !== '') {
+		$createdDateConditions = [];
+		$transactionDateConditions = [
+			'(cp_filter.deleted IS NULL OR cp_filter.deleted = 0)',
+			'cp_filter.customer_id = c.id',
+		];
+		if ($dateFrom !== '') {
+			$createdDateConditions[] = 'DATE(c.date_created) >= :created_from';
+			$transactionDateConditions[] = 'DATE(cp_filter.date_created) >= :transaction_from';
+			$params['created_from'] = $dateFrom;
+			$params['transaction_from'] = $dateFrom;
+		}
+		if ($dateTo !== '') {
+			$createdDateConditions[] = 'DATE(c.date_created) <= :created_to';
+			$transactionDateConditions[] = 'DATE(cp_filter.date_created) <= :transaction_to';
+			$params['created_to'] = $dateTo;
+			$params['transaction_to'] = $dateTo;
+		}
+		$conditions[] = '((' . implode(' AND ', $createdDateConditions) . ')
+			OR EXISTS (SELECT 1 FROM cashpickups cp_filter WHERE '
+			. implode(' AND ', $transactionDateConditions) . '))';
+	}
 	if ($find !== '') {
 		$conditions[] = '(c.full_name LIKE :find OR c.phone_number LIKE :find OR c.id_number LIKE :find)';
 		$params['find'] = '%' . $find . '%';
@@ -414,6 +474,8 @@ $generalLedgerMetricsFetch = function() use ($db): array {
 		$db,
 		[
 			'find' => trim((string)($_GET['find'] ?? '')),
+			'date_from' => trim((string)($_GET['date_from'] ?? '')),
+			'date_to' => trim((string)($_GET['date_to'] ?? '')),
 		]
 	);
 };
@@ -732,7 +794,16 @@ try {
 		}
 	}
 
-	if ($resource === 'general_ledger') {
+	if ($resource === 'customers') {
+		if (!user_can('is_admin') && !user_can('is_manager')) {
+			throw new \Exception('Access denied');
+		}
+		$rows = $customersFetch();
+		$metricTotals = $generalLedgerMetricsFetch();
+		$totalTransactions = array_sum(array_map(
+			static fn($row) => (int)($row->tx_count ?? 0),
+			$rows
+		));
 		$headers = ['ID','Full Name','Phone','ID Type','ID Number','Location','Transactions','Balance','Last Transaction'];
 		$outRows = [];
 		foreach ($rows as $r) {
@@ -769,10 +840,10 @@ try {
 			$html .= '<div style="font-size:11px;color:#666">Generated: ' . $escape(date('Y-m-d H:i:s')) . '</div>';
 			$html .= '<h3 style="margin-top:12px">Metrics</h3>';
 			$html .= '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-size:10px">';
-			$html .= '<tr><th style="background:#f2f2f2;width:40%">Total Transactions</th><td>' . $escape((string)$metricTotals['total_transactions']) . '</td></tr>';
-			$html .= '<tr><th style="background:#f2f2f2">Total Received</th><td>GHS ' . $escape(number_format((float)$metricTotals['total_received'], 2, '.', '')) . '</td></tr>';
-			$html .= '<tr><th style="background:#f2f2f2">Total Paid Out</th><td>GHS ' . $escape(number_format((float)$metricTotals['total_paid_out'], 2, '.', '')) . '</td></tr>';
-			$html .= '<tr><th style="background:#f2f2f2">Balance</th><td>GHS ' . $escape(number_format((float)$metricTotals['balance'], 2, '.', '')) . '</td></tr>';
+			$html .= '<tr><th style="background:#f2f2f2;width:40%">Total Transactions</th><td>' . $escape((string)$totalTransactions) . '</td></tr>';
+			$html .= '<tr><th style="background:#f2f2f2">Total Received</th><td>GHS ' . $escape(number_format((float)($metricTotals['total_received'] ?? 0), 2, '.', '')) . '</td></tr>';
+			$html .= '<tr><th style="background:#f2f2f2">Total Paid Out</th><td>GHS ' . $escape(number_format((float)($metricTotals['total_paid_out'] ?? 0), 2, '.', '')) . '</td></tr>';
+			$html .= '<tr><th style="background:#f2f2f2">Balance</th><td>GHS ' . $escape(number_format((float)($metricTotals['balance'] ?? 0), 2, '.', '')) . '</td></tr>';
 			$html .= '</table>';
 			$html .= '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;margin-top:10px;font-size:10px">';
 			$html .= '<thead><tr>';
@@ -926,28 +997,83 @@ try {
 
 		if ($format === 'pdf') {
 			$org = $getOrg();
-			$html = $orgHeaderHtml($org);
-			$html .= '<h2 style="margin:0">Cashpickup Customer Ledger Statement</h2>';
-			$html .= '<div style="font-size:11px;color:#666">Generated: ' . $escape(date('Y-m-d H:i:s')) . '</div>';
-			$html .= '<h3 style="margin-top:12px">Customer Profile</h3>';
-			$html .= '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-size:10px">';
+			$styles = <<<'CSS'
+@page { size: A4 landscape; margin: 11mm; }
+* { box-sizing: border-box; }
+body { margin: 0; color: #253247; font-family: dejavusans, sans-serif; font-size: 8pt; line-height: 1.4; }
+.cashpickup-report-header { margin-bottom: 14px; padding: 14px 17px 12px; border-bottom: 4px solid #16834a; border-radius: 7px; background: #15263e; color: #fff; }
+.cashpickup-brand-table { width: 100%; margin: 0 0 12px; border-collapse: collapse; }
+.cashpickup-brand-table td { padding: 0; border: 0; background: transparent; color: #d7e1ef; vertical-align: middle; }
+.cashpickup-brand-logo-cell { width: 55px; }
+.cashpickup-brand-logo { display: block; max-width: 46px; max-height: 42px; object-fit: contain; }
+.cashpickup-brand-name { color: #fff; font-size: 10pt; font-weight: bold; letter-spacing: .5px; }
+.cashpickup-brand-detail { margin-top: 2px; color: #b7c7dc; font-size: 7pt; }
+.cashpickup-report-label { color: #d7e1ef !important; font-size: 7pt; font-weight: bold; letter-spacing: 1px; text-align: right; }
+.cashpickup-report-title { padding-top: 10px; border-top: 1px solid #344962; }
+.cashpickup-report-title .eyebrow { color: #b7c7dc; font-size: 7pt; font-weight: bold; letter-spacing: 1px; }
+.cashpickup-report-title h1 { margin: 3px 0 2px; color: #fff; font-size: 18pt; }
+.cashpickup-report-title .generated { color: #d7e1ef; font-size: 7pt; }
+.section-title { margin: 13px 0 6px; padding: 6px 9px; border-left: 3px solid #16834a; background: #edf2f7; color: #253247; font-size: 9pt; font-weight: bold; }
+.profile-table, .metrics-table, .ledger-table { width: 100%; border-collapse: collapse; }
+.profile-table { font-size: 7.5pt; }
+.profile-table th, .profile-table td { padding: 5px 7px; border: 1px solid #d7e0e9; text-align: left; }
+.profile-table th { width: 30%; background: #f3f6fa; color: #526276; font-size: 7pt; text-transform: uppercase; }
+.profile-table td { width: 70%; color: #253247; font-weight: bold; overflow-wrap: anywhere; }
+.metrics-table { margin-bottom: 8px; border-collapse: separate; border-spacing: 5px 0; table-layout: fixed; }
+.metrics-table td { width: 33.33%; padding: 8px 9px; border: 1px solid #d7e0e9; border-top: 3px solid #16834a; background: #f3f6fa; vertical-align: top; }
+.metric-label { display: block; margin-bottom: 3px; color: #5b6b7c; font-size: 6.5pt; font-weight: bold; text-transform: uppercase; }
+.metric-value { color: #1d2b40; font-size: 10pt; font-weight: bold; }
+.metric-value.negative { color: #b8323d; }
+.statement-note { margin: 0 0 6px; color: #5b6b7c; font-size: 7pt; }
+.ledger-table { table-layout: fixed; color: #1d2b40; font-size: 6.5pt; }
+.ledger-table thead { display: table-header-group; }
+.ledger-table th { padding: 6px 4px; border: 1px solid #ccd6e0; background: #e9eff5; color: #46596c; font-size: 6pt; text-align: left; text-transform: uppercase; }
+.ledger-table td { padding: 5px 4px; border: 1px solid #d7e0e9; vertical-align: top; overflow-wrap: anywhere; }
+.ledger-table tbody tr:nth-child(even) { background: #f7f9fb; }
+.ledger-table tbody tr { page-break-inside: avoid; }
+.ledger-table .number { text-align: right; white-space: nowrap; }
+.ledger-id { color: #1d2b40; font-weight: bold; }
+.ledger-description { color: #253247; font-weight: bold; }
+.ledger-meta { display: block; margin-top: 2px; color: #5b6b7c; font-size: 6pt; font-weight: normal; }
+.ledger-balance-negative { color: #b8323d; font-weight: bold; }
+.empty-row { padding: 14px !important; color: #5b6b7c; text-align: center; }
+CSS;
+			$html = '<!doctype html><html><head><meta charset="UTF-8"><style>' . $styles . '</style></head><body>';
+			$html .= '<header class="cashpickup-report-header">' . $orgHeaderHtml($org, true);
+			$html .= '<div class="cashpickup-report-title"><div class="eyebrow">CUSTOMER ACCOUNT</div>';
+			$html .= '<h1>Customer Ledger Statement</h1><div class="generated">For ' . $escape((string)($customer->full_name ?? 'Customer')) . ' · Generated ' . $escape(date('Y-m-d H:i:s')) . '</div></div></header>';
+			$html .= '<div class="section-title">Customer Profile</div>';
+			$html .= '<table class="profile-table"><tbody>';
 			foreach ($summaryRows as $sr) {
-				$html .= '<tr><th style="background:#f2f2f2;width:30%">' . $escape($sr[0]) . '</th><td>' . $escape($sr[1]) . '</td></tr>';
+				$html .= '<tr><th>' . $escape($sr[0]) . '</th><td>' . $escape($sr[1]) . '</td></tr>';
 			}
-			$html .= '</table>';
-			$html .= '<h3 style="margin-top:12px">Metrics</h3>';
-			$html .= '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-size:10px">';
-			foreach ($metricRows as $mr) {
-				$val = in_array($mr[0], ['Total Received','Total Paid Out','Credit Issued / Paid Out','Credit Repaid','Balance'], true) ? ('GHS ' . $mr[1]) : $mr[1];
-				$html .= '<tr><th style="background:#f2f2f2;width:30%">' . $escape($mr[0]) . '</th><td>' . $escape($val) . '</td></tr>';
+			$html .= '</tbody></table><div class="section-title">Account Overview</div>';
+			$html .= '<table class="metrics-table"><tbody>';
+			foreach (array_chunk($metricRows, 3) as $metricRow) {
+				$html .= '<tr>';
+				foreach ($metricRow as $metric) {
+					$isMoneyMetric = in_array($metric[0], ['Total Received', 'Total Paid Out', 'Credit Issued / Paid Out', 'Credit Repaid', 'Balance'], true);
+					$value = $isMoneyMetric ? 'GHS ' . $metric[1] : $metric[1];
+					$isNegativeBalance = $metric[0] === 'Balance' && (float)$metric[1] < 0;
+					$html .= '<td><span class="metric-label">' . $escape($metric[0]) . '</span>';
+					$html .= '<span class="metric-value' . ($isNegativeBalance ? ' negative' : '') . '">' . $escape($value) . '</span></td>';
+				}
+				if (count($metricRow) < 3) {
+					$html .= str_repeat('<td></td>', 3 - count($metricRow));
+				}
+				$html .= '</tr>';
 			}
-			$html .= '</table>';
-			$html .= '<h3 style="margin-top:12px">Ledger Statement</h3>';
-			$html .= '<div style="font-size:10px;color:#666;margin:4px 0 8px">Ordered by transaction id descending. Accumulated balance shows the balance immediately after each transaction.</div>';
-			$html .= '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-size:10px">';
-			$html .= '<thead><tr>';
-			foreach ($txHeaders as $h) { $html .= '<th style="background:#f2f2f2">' . $escape($h) . '</th>'; }
+			$html .= '</tbody></table><div class="section-title">Ledger Activity</div>';
+			$html .= '<div class="statement-note">Ordered by transaction ID, newest first. Accumulated balance is shown immediately after each transaction.</div>';
+			$html .= '<table class="ledger-table"><thead><tr>';
+			$columnWidths = ['10%', '5%', '9%', '31%', '9%', '9%', '9%', '9%', '9%'];
+			foreach ($txHeaders as $index => $h) {
+				$html .= '<th style="width:' . $columnWidths[$index] . '">' . $escape($h) . '</th>';
+			}
 			$html .= '</tr></thead><tbody>';
+			if (empty($txRows)) {
+				$html .= '<tr><td class="empty-row" colspan="9">No transactions match this statement.</td></tr>';
+			}
 			foreach ($txRows as $tx) {
 				$description = trim((string)($tx->sender_details ?? ''));
 				$phone = trim((string)($tx->phone_number ?? ''));
@@ -955,34 +1081,24 @@ try {
 				$method = trim((string)($tx->payment_method ?? ''));
 				$tracking = trim((string)($tx->tracking_id ?? ''));
 				$typeLabel = ucwords(str_replace('_', ' ', (string)($tx->entry_type ?? '')));
-				$html .= '<tr>';
-				$html .= '<td>' . $escape((string)($tx->date_created ?? '')) . '</td>';
-				$html .= '<td><div style="font-weight:bold">#' . $escape((string)($tx->id ?? '')) . '</div></td>';
-				$html .= '<td>' . $escape($typeLabel) . '</td>';
-				$html .= '<td><div style="font-weight:bold">' . $escape($description !== '' ? $description : '---') . '</div>';
-				if ($phone !== '') {
-					$html .= '<div style="color:#666">Phone: ' . $escape($phone) . '</div>';
-				}
-				if ($source !== '') {
-					$html .= '<div style="color:#666">Source: ' . $escape($source) . '</div>';
-				}
-				if ($method !== '') {
-					$html .= '<div style="color:#666">Method: ' . $escape($method) . '</div>';
-				}
-				if ($tracking !== '') {
-					$html .= '<div style="color:#666">Tracking: ' . $escape($tracking) . '</div>';
+				$html .= '<tr><td>' . $escape((string)($tx->date_created ?? '')) . '</td>';
+				$html .= '<td class="ledger-id">#' . $escape((string)($tx->id ?? '')) . '</td>';
+				$html .= '<td>' . $escape($typeLabel) . '</td><td><span class="ledger-description">' . $escape($description !== '' ? $description : '---') . '</span>';
+				foreach (['Phone' => $phone, 'Source' => $source, 'Method' => $method, 'Tracking' => $tracking] as $label => $detail) {
+					if ($detail !== '') {
+						$html .= '<span class="ledger-meta">' . $escape($label . ': ' . $detail) . '</span>';
+					}
 				}
 				$html .= '</td>';
-				$html .= '<td style="text-align:right">GHS ' . $escape(number_format((float)($tx->received_amount ?? 0), 2, '.', '')) . '</td>';
-				$html .= '<td style="text-align:right">GHS ' . $escape(number_format((float)($tx->payout_amount ?? 0), 2, '.', '')) . '</td>';
-				$html .= '<td style="text-align:right">GHS ' . $escape(number_format((float)($tx->credit_amount ?? 0), 2, '.', '')) . '</td>';
-				$html .= '<td style="text-align:right">GHS ' . $escape(number_format((float)($tx->credit_repayment_amount ?? 0), 2, '.', '')) . '</td>';
-				$balanceStyle = (float)($tx->balance_amount ?? 0) < 0 ? 'color:#dc3545;font-weight:bold;' : '';
-				$html .= '<td style="text-align:right;' . $balanceStyle . '">GHS ' . $escape(number_format((float)($tx->balance_amount ?? 0), 2, '.', '')) . '</td>';
+				foreach (['received_amount', 'payout_amount', 'credit_amount', 'credit_repayment_amount', 'balance_amount'] as $amountField) {
+					$amount = (float)($tx->$amountField ?? 0);
+					$negativeBalance = $amountField === 'balance_amount' && $amount < 0;
+					$html .= '<td class="number' . ($negativeBalance ? ' ledger-balance-negative' : '') . '">GHS ' . $escape(number_format($amount, 2, '.', '')) . '</td>';
+				}
 				$html .= '</tr>';
 			}
-			$html .= '</tbody></table>';
-			$sendPdf('cashpickup_customer_statement_' . ($customer->id ?? 'record') . '_' . $stamp . '.pdf', 'Cashpickup Customer Ledger Statement', $html);
+			$html .= '</tbody></table></body></html>';
+			$sendPdf('cashpickup_customer_statement_' . ($customer->id ?? 'record') . '_' . $stamp . '.pdf', 'Cashpickup Customer Ledger Statement', $html, 'landscape');
 		}
 
 		if ($format === 'csv') {

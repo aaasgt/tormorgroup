@@ -1941,9 +1941,9 @@ else:
 			<?php endif; ?>
 			<?php if(!$isNonPrivileged): ?>
 			<?php $exportResource = $activeTab === 'gl' ? 'general_ledger' : ($activeTab === 'crm' ? 'crm' : 'customers'); ?>
-			<a class="btn btn-outline-danger cashpickup-header-export" id="customersExportPdf" title="Export PDF" aria-label="Export PDF" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export?<?=http_build_query(['resource' => $exportResource, 'format' => 'pdf', 'find' => $find, 'date_from' => $dateFrom, 'date_to' => $dateTo, 'service' => $service, 'agent_id' => $agentId])?>"><i class="fa-solid fa-file-pdf"></i></a>
-			<a class="btn btn-outline-success cashpickup-header-export" id="customersExportXlsx" title="Export Excel" aria-label="Export Excel" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export?<?=http_build_query(['resource' => $exportResource, 'format' => 'xlsx', 'find' => $find, 'date_from' => $dateFrom, 'date_to' => $dateTo, 'service' => $service, 'agent_id' => $agentId])?>"><i class="fa-solid fa-file-excel"></i></a>
-			<a class="btn btn-outline-primary cashpickup-header-export" id="customersExportCsv" title="Export CSV" aria-label="Export CSV" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export?<?=http_build_query(['resource' => $exportResource, 'format' => 'csv', 'find' => $find, 'date_from' => $dateFrom, 'date_to' => $dateTo, 'service' => $service, 'agent_id' => $agentId])?>"><i class="fa-solid fa-file-csv"></i></a>
+			<a class="btn btn-outline-danger cashpickup-header-export" id="customersExportPdf" title="Export PDF" aria-label="Export PDF" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export?<?=http_build_query(['resource' => $exportResource, 'format' => 'pdf', 'tab' => $activeTab, 'find' => $find, 'date_from' => $dateFrom, 'date_to' => $dateTo, 'service' => $service, 'agent_id' => $agentId, 'status' => $statusFilter])?>"><i class="fa-solid fa-file-pdf"></i></a>
+			<a class="btn btn-outline-success cashpickup-header-export" id="customersExportXlsx" title="Export Excel" aria-label="Export Excel" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export?<?=http_build_query(['resource' => $exportResource, 'format' => 'xlsx', 'tab' => $activeTab, 'find' => $find, 'date_from' => $dateFrom, 'date_to' => $dateTo, 'service' => $service, 'agent_id' => $agentId, 'status' => $statusFilter])?>"><i class="fa-solid fa-file-excel"></i></a>
+			<a class="btn btn-outline-primary cashpickup-header-export" id="customersExportCsv" title="Export CSV" aria-label="Export CSV" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export?<?=http_build_query(['resource' => $exportResource, 'format' => 'csv', 'tab' => $activeTab, 'find' => $find, 'date_from' => $dateFrom, 'date_to' => $dateTo, 'service' => $service, 'agent_id' => $agentId, 'status' => $statusFilter])?>"><i class="fa-solid fa-file-csv"></i></a>
 			<?php endif; ?>
 	</div>
 </div>
@@ -2584,12 +2584,15 @@ else:
 			const service = document.getElementById('cashpickupCustomersHiddenService')?.value || '';
 			const agentId = document.getElementById('cashpickupCustomersHiddenAgentId')?.value || '';
 			const activeTab = getActiveTab();
+			const status = document.querySelector('#cashpickupGlobalFilters select[name="status"]')?.value || '';
 			const base = `<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export`;
 			const build = (format) => {
 				const params = new URLSearchParams();
 				const exportResource = activeTab === 'gl' ? 'general_ledger' : (activeTab === 'crm' ? 'crm' : 'customers');
 				params.set('resource', exportResource);
 				params.set('format', format);
+				params.set('tab', activeTab);
+				if(status !== '') params.set('status', status);
 				if(findVal !== '') params.set('find', findVal);
 				if(dateFrom !== '') params.set('date_from', dateFrom);
 				if(dateTo !== '') params.set('date_to', dateTo);

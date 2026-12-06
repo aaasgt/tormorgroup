@@ -1,5 +1,9 @@
 <?php if(user_can('view_wallet')):?>
 	<?php $opsCashdrawerIsAjax = !empty($is_ajax_cashdrawers); ?>
+	<?php
+		require_once dirname(__DIR__, 3) . '/helpers/cashdrawer-pdf-access.php';
+		$opsHideCashdrawerPdf = operations_account_cashdrawer_pdf_is_restricted();
+	?>
 	<?php if (!$opsCashdrawerIsAjax): ?>
 	<link rel="stylesheet" type="text/css" href="<?=plugin_http_path('assets/css/style.css')?>">
 	<link rel="stylesheet" type="text/css" href="<?=ROOT?>/plugins/basic-admin/assets/css/select2.min.css">
@@ -331,7 +335,7 @@
                                             </a>
                                         </li>
                                     <?php endif?>
-                                    <?php if(user_can('view_wallet') || $user_id === $row->id):?>
+                                    <?php if((user_can('view_wallet') || $user_id === $row->id) && !$opsHideCashdrawerPdf):?>
                                         <li>
                                             <a class="dropdown-item" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export_cashdrawer_pdf/<?=$row->id?>" target="_blank">
                                                <i class="fa fa-file-pdf text-danger"></i> Export PDF

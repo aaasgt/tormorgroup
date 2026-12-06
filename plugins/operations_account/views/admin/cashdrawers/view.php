@@ -3,6 +3,8 @@ $viewRouteVars = get_value();
 $viewRouteVars = is_array($viewRouteVars) ? $viewRouteVars : [];
 $admin_route = (string)($viewRouteVars['admin_route'] ?? 'admin');
 require_once dirname(__DIR__, 4) . '/vaults/helpers/momopay.php';
+require_once dirname(__DIR__, 3) . '/helpers/cashdrawer-pdf-access.php';
+$hideCashdrawerPdf = operations_account_cashdrawer_pdf_is_restricted();
 
 $plugin_route = (string)($viewRouteVars['plugin_route'] ?? 'operations_accounts');
 if(user_can('view_wallet_details')):
@@ -580,9 +582,11 @@ window.toggleDenoHistoryModal = function() {
             <div class="modal-header">
                 <h5 class="modal-title text-muted">🧾 Denomination History</h5>
                 <div style="display:flex; gap:8px;">
-                    <button type="button" class="btn btn-sm btn-outline-primary" id="exportDenoHistoryPdfBtn" title="Export to PDF">
-                        <i class="fa fa-file-pdf"></i> Export PDF
-                    </button>
+                    <?php if (!$hideCashdrawerPdf): ?>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="exportDenoHistoryPdfBtn" title="Export to PDF">
+                            <i class="fa fa-file-pdf"></i> Export PDF
+                        </button>
+                    <?php endif; ?>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
             </div>
@@ -981,9 +985,11 @@ window.toggleDenoHistoryModal = function() {
             <button class="btn-modern btn-exchange d-none" data-bs-toggle="modal" data-bs-target="#exchangeDenoModal">
                 <i class="fa fa-exchange-alt"></i> Exchange Denos
             </button>
-            <button class="btn-modern btn-export" data-export-drawer="<?= htmlspecialchars($row->id) ?>">
-                <i class="fa fa-file-pdf"></i> Export PDF
-            </button>
+            <?php if (!$hideCashdrawerPdf): ?>
+                <button class="btn-modern btn-export" data-export-drawer="<?= htmlspecialchars($row->id) ?>">
+                    <i class="fa fa-file-pdf"></i> Export PDF
+                </button>
+            <?php endif; ?>
             <?php if(user_can('edit_wallet') && operations_account_is_current_cashdrawer($row)): ?>
                 <a class="btn-modern" style="background: rgba(255,193,7,0.92); color:#1f2937; text-decoration:none;" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/edit_cashdrawer/<?=$row->id?>">
                     <i class="fa fa-pen"></i> Edit
@@ -1165,7 +1171,9 @@ window.toggleDenoHistoryModal = function() {
                 ?>
                 <button class="btn btn-sm btn-outline-primary view-channel-statement" type="button"
                     data-drawer-id="<?= (int)($row->id ?? 0) ?>" data-channel-type="cash" data-channel-key="<?=esc($statementKey)?>">View statement</button>
-                <a class="btn btn-sm btn-outline-danger" target="_blank" href="<?=esc($statementBase . '/export_channel_statement_pdf/' . (int)($row->id ?? 0) . '?' . $statementParams)?>"><i class="fa fa-file-pdf" aria-hidden="true"></i> Export PDF</a>
+                <?php if (!$hideCashdrawerPdf): ?>
+                    <a class="btn btn-sm btn-outline-danger" target="_blank" href="<?=esc($statementBase . '/export_channel_statement_pdf/' . (int)($row->id ?? 0) . '?' . $statementParams)?>"><i class="fa fa-file-pdf" aria-hidden="true"></i> Export PDF</a>
+                <?php endif; ?>
             </div>
         </div>
         <?php 
@@ -1245,7 +1253,9 @@ window.toggleDenoHistoryModal = function() {
                 ?>
                 <button class="btn btn-sm btn-outline-primary view-channel-statement" type="button"
                     data-drawer-id="<?= (int)($row->id ?? 0) ?>" data-channel-type="ecash" data-channel-key="<?=esc($statementKey)?>">View statement</button>
-                <a class="btn btn-sm btn-outline-danger" target="_blank" href="<?=esc($statementBase . '/export_channel_statement_pdf/' . (int)($row->id ?? 0) . '?' . $statementParams)?>"><i class="fa fa-file-pdf" aria-hidden="true"></i> Export PDF</a>
+                <?php if (!$hideCashdrawerPdf): ?>
+                    <a class="btn btn-sm btn-outline-danger" target="_blank" href="<?=esc($statementBase . '/export_channel_statement_pdf/' . (int)($row->id ?? 0) . '?' . $statementParams)?>"><i class="fa fa-file-pdf" aria-hidden="true"></i> Export PDF</a>
+                <?php endif; ?>
             </div>
         </div>
         <?php 

@@ -1,7 +1,16 @@
 <?php
 
+require_once dirname(__DIR__) . '/helpers/cashdrawer-pdf-access.php';
+
 while (ob_get_level() > 0) {
 	ob_end_clean();
+}
+
+if (operations_account_cashdrawer_pdf_is_restricted()) {
+	http_response_code(403);
+	header('Content-Type: text/plain; charset=utf-8');
+	echo 'Access denied';
+	exit;
 }
 
 $channelStatementPdf = true;

@@ -2,6 +2,8 @@
 // Standalone PDF Export Controller - No Admin Layout
 // This file outputs a clean, professional PDF export without any admin UI
 
+require_once dirname(__DIR__) . '/helpers/cashdrawer-pdf-access.php';
+
 // Prevent any output buffering or layout loading
 while (ob_get_level() > 0) {
     ob_end_clean();
@@ -51,6 +53,11 @@ $drawerId = (int)$row->id;
 $drawerUserId = (int)($row->user_id ?? 0);
 $session = get_session();
 $currentUserId = (int)($session->id ?? 0);
+if (operations_account_cashdrawer_pdf_is_restricted()) {
+    http_response_code(403);
+    echo "Access denied";
+    exit;
+}
 $canView = user_can('view_wallet_details') || user_can('view_wallet');
 if (!$canView && $currentUserId > 0) {
     $canView = ($drawerUserId === $currentUserId);

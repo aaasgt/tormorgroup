@@ -1285,7 +1285,6 @@
 	<div class="card-body">
 		<?php
 			$exportBaseParams = [
-				'resource' => 'list',
 				'find' => $find,
 				'side' => 'receive',
 				'date_from' => $dateFrom,
@@ -1344,9 +1343,9 @@
 			<div class="col-12 col-lg-6 d-none d-lg-block">
 				<label class="form-label">Export / Apply</label>
 				<div class="cashpickup-toolbar-actions">
-					<a class="btn btn-outline-secondary" title="Export PDF" aria-label="Export PDF" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export?<?=http_build_query(array_merge($exportBaseParams, ['format' => 'pdf']))?>"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i></a>
-					<a class="btn btn-outline-success" title="Export Excel" aria-label="Export Excel" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export?<?=http_build_query(array_merge($exportBaseParams, ['format' => 'xlsx']))?>"><i class="fa-solid fa-file-excel" aria-hidden="true"></i></a>
-					<a class="btn btn-outline-primary" title="Export CSV" aria-label="Export CSV" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export?<?=http_build_query(array_merge($exportBaseParams, ['format' => 'csv']))?>"><i class="fa-solid fa-file-csv" aria-hidden="true"></i></a>
+					<a class="btn btn-outline-secondary" title="Export PDF" aria-label="Export PDF" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export/list?<?=http_build_query(array_merge($exportBaseParams, ['format' => 'pdf']))?>"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i></a>
+					<a class="btn btn-outline-success" title="Export Excel" aria-label="Export Excel" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export/list?<?=http_build_query(array_merge($exportBaseParams, ['format' => 'xlsx']))?>"><i class="fa-solid fa-file-excel" aria-hidden="true"></i></a>
+					<a class="btn btn-outline-primary" title="Export CSV" aria-label="Export CSV" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/export/list?<?=http_build_query(array_merge($exportBaseParams, ['format' => 'csv']))?>"><i class="fa-solid fa-file-csv" aria-hidden="true"></i></a>
 					<button id="cashpickupListApplyBtn" class="btn btn-primary" type="submit"><i class="fa fa-filter"></i> Apply</button>
 				</div>
 			</div>

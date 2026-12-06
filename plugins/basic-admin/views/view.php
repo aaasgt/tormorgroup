@@ -10,6 +10,8 @@
   $currencyCalculatorJsPath = (string)(parse_url(app_http_path('assets/js/currency-calculator.js'), PHP_URL_PATH) ?: '/assets/js/currency-calculator.js');
   $currencyCalculatorBasePath = rtrim((string)(parse_url(app_http_path(), PHP_URL_PATH) ?? ''), '/');
   $__mobileDocumentScrollPage = in_array((string)(URL(1) ?? ''), ['agencybanking', 'airtimebundle', 'attendance', 'cashpickup', 'cfa', 'ezwich', 'logs', 'momoremit', 'payment_services', 'payments', 'pettycash', 'sims', 'tickets', 'users'], true);
+  require_once dirname(__DIR__, 2) . '/operations_account/helpers/cashdrawer-pdf-access.php';
+  $basicAdminHideCashdrawerPdf = operations_account_cashdrawer_pdf_is_restricted();
 ?>
 <!DOCTYPE html>
 <html lang="en" data-bs-theme="auto" class="<?=$__mobileDocumentScrollPage ? 'mobile-document-scroll-page' : ''?>">
@@ -3605,9 +3607,11 @@
               <button type="button" class="btn btn-outline-success btn-sm mx-1" title="Channel Exchange" onclick="basicAdminOpenEcashExchange()">
                 <i class="fa fa-right-left"></i> CE
               </button>
-              <button type="button" class="btn btn-outline-danger btn-sm mx-1" title="PDF Export" onclick="exportCashdrawerPDF(getCurrentCashdrawerId())">
-                <i class="fa fa-file-pdf"></i>
-              </button>
+              <?php if (!$basicAdminHideCashdrawerPdf): ?>
+                <button type="button" class="btn btn-outline-danger btn-sm mx-1" title="PDF Export" onclick="exportCashdrawerPDF(getCurrentCashdrawerId())">
+                  <i class="fa fa-file-pdf"></i>
+                </button>
+              <?php endif; ?>
               <button type="button" class="btn btn-outline-primary btn-sm mx-1" onclick="toggleDrawerDenoHistory()" title="Cashdrawer Transaction History" aria-label="Cashdrawer Transaction History">
                 <i class="fa fa-history"></i>
               </button>

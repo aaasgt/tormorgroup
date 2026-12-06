@@ -4542,6 +4542,12 @@ add_action('basic-admin_main_content',function(){
 			}
 		}else
 		if(URL(2) == 'export_channel_statement_pdf'){
+			require_once plugin_path('helpers/cashdrawer-pdf-access.php');
+			if (operations_account_cashdrawer_pdf_is_restricted()) {
+				http_response_code(403);
+				echo 'Access denied';
+				exit;
+			}
 			try {
 				$channelStatement = operations_account_get_channel_statement(
 					(int)$id,
@@ -5118,6 +5124,12 @@ add_action('basic-admin_main_content',function(){
 		if(URL(2) == 'ajax_export_deno_history_pdf'){
 			// AJAX PDF export of denomination history
 			header('Content-Type: application/json');
+			require_once plugin_path('helpers/cashdrawer-pdf-access.php');
+			if (operations_account_cashdrawer_pdf_is_restricted()) {
+				http_response_code(403);
+				echo json_encode(['success' => false, 'message' => 'Access denied']);
+				exit;
+			}
 			$drawerId = (int)(URL(3) ?? 0);
 			if($drawerId <= 0){
 				http_response_code(400);
