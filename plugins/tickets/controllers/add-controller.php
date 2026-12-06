@@ -31,14 +31,32 @@
 		$ticket->errors['subject'] = 'Your session has expired. Please sign in again.';
 		$validTicket = false;
 	}
+	$eligibleUsers = function_exists('tickets_users_with_cashdrawer_today') ? tickets_users_with_cashdrawer_today($user_id) : [];
 	$eligibleRecipientIds = array_map(function($user){
 		return (int)($user->id ?? 0);
-	}, function_exists('tickets_users_with_cashdrawer_today') ? tickets_users_with_cashdrawer_today($user_id) : []);
-	$assignedId = (int)($postdata['assigned'] ?? 0);
-	if($assignedId <= 0 || !in_array($assignedId, $eligibleRecipientIds, true)){
-		$ticket->errors['assigned'] = 'Send to must be a user who has created a cashdrawer today.';
+	}, $eligibleUsers);
+	$rawRecipientIds = $postdata['assigned'] ?? [];
+	$rawRecipientIds = is_array($rawRecipientIds) ? $rawRecipientIds : [$rawRecipientIds];
+	$recipientIds = [];
+	$invalidRecipient = false;
+	foreach($rawRecipientIds as $rawRecipientId){
+		if(!is_scalar($rawRecipientId) || !ctype_digit((string)$rawRecipientId) || (int)$rawRecipientId <= 0){
+			$invalidRecipient = true;
+			continue;
+		}
+		$recipientId = (int)$rawRecipientId;
+		if(!in_array($recipientId, $eligibleRecipientIds, true)){
+			$invalidRecipient = true;
+			continue;
+		}
+		$recipientIds[] = $recipientId;
+	}
+	$recipientIds = array_values(array_unique($recipientIds));
+	if(empty($recipientIds) || $invalidRecipient){
+		$ticket->errors['assigned'] = 'Select one or more eligible users who have created a cashdrawer today.';
 		$validTicket = false;
 	}
+	$postdata['assigned'] = (string)($recipientIds[0] ?? '');
 	if($csrf && $files_ok && $validTicket)
 	{
 		if(user_can('add_tickets'))
@@ -54,33 +72,61 @@
 
            //dd($postdata); die;
 
-			$posted = $ticket->insert($postdata);
+			$db = new \Core\Database;
+			try{
+				if(!$db->beginTransaction()){
+					throw new \RuntimeException('Unable to start ticket creation.');
+				}
+				$ticket->insert($postdata);
+				if($ticket->has_error || $ticket->affected_rows < 1){
+					throw new \RuntimeException('Unable to create the ticket.');
+				}
+				tickets_sync_ticket_recipients((int)$postdata['id'], $recipientIds, $db);
+				if(!$db->commit()){
+					throw new \RuntimeException('Unable to save ticket recipients.');
+				}
+			}catch(\Throwable $e){
+				if($db->inTransaction()){
+					$db->rollBack();
+				}
+				error_log('[Tickets] Ticket creation failed: ' . $e->getMessage());
+				$ticket->errors['assigned'] = 'Unable to create the ticket and notify its recipients. Please try again.';
+			}
 
-			//log changes in the log table
-			$action 							= 'added';
-			$subject 							= $postdata['subject'];
-			$status 							= $postdata['status'];
-			$transaction 					= "new  ticket  with subject: :". $subject ." and status : ". $postdata['status'];
-			$transaction_id 				= $postdata['id'];
-			$table 								= 'tickets';
-			$description 					= "$username $action a $transaction  to $table";
-			$date_created 					= date("Y-m-d H:i:s");
+			if(empty($ticket->errors)){
+				//log changes in the log table
+				$action 							= 'added';
+				$subject 							= $postdata['subject'];
+				$status 							= $postdata['status'];
+				$transaction 					= "new ticket with subject: :". $subject ." and status : ". $postdata['status'];
+				$table 								= 'tickets';
+				$recipientNames = [];
+				foreach($eligibleRecipientIds as $eligibleRecipientId){
+					if(in_array($eligibleRecipientId, $recipientIds, true)){
+						foreach($eligibleUsers as $eligibleUser){
+							if((int)($eligibleUser->id ?? 0) === $eligibleRecipientId){
+								$recipientNames[] = trim((string)($eligibleUser->first_name ?? '') . ' ' . (string)($eligibleUser->last_name ?? ''));
+								break;
+							}
+						}
+					}
+				}
+				$description 					= "$username $action a $transaction to " . implode(', ', $recipientNames);
+				$date_created 					= date("Y-m-d H:i:s");
 
-		    $log = new \Tickets\Log;
-		    $log_activity = $log->insert([
-			 	'table_name'=>$table,
-			 	'action'=>$action,
-			 	'user_id'=>$user_id,
-			 	'user_name'=>$username,
-			 	'description'=>$description,
-			 	'date_created'=>$date_created,
-			 ]);
+				$log = new \Tickets\Log;
+				$log_activity = $log->insert([
+					'table_name'=>$table,
+					'action'=>$action,
+					'user_id'=>$user_id,
+					'user_name'=>$username,
+					'description'=>$description,
+					'date_created'=>$date_created,
+				]);
 
-		    $info['success'] = true;
-			$info['message'] = "Record added successfully!";
- 			
-			//message_success("($transaction) created successfully!");
-			//redirect($admin_route.'/'.$plugin_route);
+				$info['success'] = true;
+				$info['message'] = "Record added successfully!";
+			}
 
 		}else{
         				

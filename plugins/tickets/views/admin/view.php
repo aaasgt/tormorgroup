@@ -759,6 +759,8 @@
                                 src="<?= get_image($row->user_image) ?>">
                             <?= $row->user_first_name . ' ' . $row->user_last_name ?? '' ?>
                             <?= tickets_online_indicator_html($row->created_by ?? 0, $onlineUserIds ?? []) ?></span>
+                        <span class="mx-2 small" id="ticketRecipientsMeta"><code>To:</code>
+                            <?= esc((string)($row->assigned_names ?? 'Unassigned')) ?></span>
                     </strong>
                 </div>
                 <div class="card-body">
@@ -1116,6 +1118,11 @@
                     '<img class="image-thumbnail" style="width: 20px; height:20px; border-radius:50%;" src="' +
                     escapeHtml(ticket.creator_image || '') + '"> ' +
                     escapeHtml(ticket.creator_name || '');
+            }
+            const recipients = document.getElementById('ticketRecipientsMeta');
+            if (recipients) {
+                recipients.innerHTML = '<code>To:</code> ' +
+                    escapeHtml(ticket.assigned_names || 'Unassigned');
             }
             const subject = document.getElementById('ticketSubjectText');
             if (subject) subject.textContent = ticket.subject || '';

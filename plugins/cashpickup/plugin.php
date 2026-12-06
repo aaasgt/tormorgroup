@@ -238,6 +238,8 @@ add_filter('basic-admin_before_admin_links',function($links){
 			 ) pending ON pending.receive_id = r.id
 			 WHERE (r.deleted IS NULL OR r.deleted = 0)
 			 AND LOWER(r.transaction_side) = 'receive'
+			 AND LOWER(TRIM(COALESCE(r.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+			 AND LOWER(TRIM(COALESCE(r.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 			 AND (
 				({$pendingReceiveReviewCondition})
 				{$customerApprovalCondition}
@@ -438,6 +440,27 @@ add_filter('basic-admin_before_admin_links',function($links){
 				 AND customer_balance.cash_balance > 0.00001
 				 AND NOT EXISTS (
 					SELECT 1
+					FROM cashpickups cancelled_customer_payout
+					WHERE (cancelled_customer_payout.deleted IS NULL OR cancelled_customer_payout.deleted = 0)
+					AND cancelled_customer_payout.customer_id = c.id
+					AND LOWER(TRIM(COALESCE(cancelled_customer_payout.transaction_side,''))) = 'pay'
+					AND LOWER(TRIM(COALESCE(cancelled_customer_payout.source,''))) = 'customer_withdrawal'
+					AND (
+						cancelled_customer_payout.customer_assignment_id = a.id
+						OR EXISTS (
+							SELECT 1
+							FROM cashpickup_customer_assignment_payouts cancelled_assignment_link
+							WHERE cancelled_assignment_link.assignment_id = a.id
+							AND cancelled_assignment_link.payout_id = cancelled_customer_payout.id
+						)
+					)
+					AND (
+						LOWER(TRIM(COALESCE(cancelled_customer_payout.approval_status,''))) IN ('cancelled','canceled')
+						OR LOWER(TRIM(COALESCE(cancelled_customer_payout.transaction_status,''))) IN ('cancelled','canceled')
+					)
+				 )
+				 AND NOT EXISTS (
+					SELECT 1
 					FROM cashpickups pending_customer_payout
 					WHERE (pending_customer_payout.deleted IS NULL OR pending_customer_payout.deleted = 0)
 					AND pending_customer_payout.customer_id = c.id
@@ -533,63 +556,6 @@ add_filter('basic-admin_before_admin_links',function($links){
 			}
 		}
 
-		if ($hasCustomerTable && user_can('view_cashpickup') && $db->table_exists(['cashpickups'])) {
-			try {
-				require_once __DIR__ . '/helpers/customer-ledger.php';
-				\CashpickupLedger\ensure_cashpickup_credit_schema($db);
-				$negativeBalanceSql = \CashpickupLedger\statement_delta_sql('negative_balance');
-				$negativeBalanceRows = $db->query(
-					"SELECT COUNT(DISTINCT c.id) AS c
-					 FROM cashpickup_customers c
-					 INNER JOIN (
-						SELECT negative_balance.customer_id,
-						       COALESCE(SUM({$negativeBalanceSql}),0) AS balance
-						FROM cashpickups negative_balance
-						WHERE negative_balance.deleted IS NULL OR negative_balance.deleted = 0
-						GROUP BY negative_balance.customer_id
-					 ) customer_balance ON customer_balance.customer_id = c.id
-					 WHERE c.deleted = 0
-					   AND LOWER(COALESCE(c.approval_status,'approved')) = 'approved'
-					   AND customer_balance.balance < -0.00001
-					   AND NOT EXISTS (
-						SELECT 1
-						FROM cashpickup_customers duplicate_customer
-						WHERE duplicate_customer.deleted = 0
-						  AND duplicate_customer.id <> c.id
-						  AND (
-							(
-								TRIM(COALESCE(duplicate_customer.id_number,'')) <> ''
-								AND LOWER(TRIM(duplicate_customer.id_number)) = LOWER(TRIM(c.id_number))
-							)
-							OR (
-								TRIM(COALESCE(duplicate_customer.phone_number,'')) <> ''
-								AND TRIM(duplicate_customer.phone_number) = TRIM(c.phone_number)
-								AND TRIM(COALESCE(duplicate_customer.full_name,'')) <> ''
-								AND LOWER(TRIM(duplicate_customer.full_name)) = LOWER(TRIM(c.full_name))
-							)
-						  )
-						  AND (
-							CASE WHEN LOWER(COALESCE(duplicate_customer.approval_status,'approved')) IN ('pending','draft') THEN 0 ELSE 1 END
-							<
-							CASE WHEN LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft') THEN 0 ELSE 1 END
-							OR (
-								CASE WHEN LOWER(COALESCE(duplicate_customer.approval_status,'approved')) IN ('pending','draft') THEN 0 ELSE 1 END
-								=
-								CASE WHEN LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft') THEN 0 ELSE 1 END
-								AND duplicate_customer.id < c.id
-							)
-						  )
-					   )",
-					[]
-				) ?: [];
-				if ($db->has_error) {
-					throw new \RuntimeException('Unable to count customers with negative balances: ' . (string)$db->error);
-				}
-				$total_pending += (int)($negativeBalanceRows[0]->c ?? 0);
-			} catch (\Throwable $e) {
-				error_log('[cashpickup] Unable to count customers with negative balances: ' . $e->getMessage());
-			}
-		}
 	}catch(\Throwable $e){
 		error_log('[cashpickup] Unable to calculate navigation badge: ' . $e->getMessage());
 		$total_pending = 0;

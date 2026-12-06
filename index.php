@@ -351,6 +351,10 @@ add_action('before_controller', function () {
         $isAdminPath = (URL(0) === 'admin');
         $module = strtolower(trim((string)($isAdminPath ? URL(1) : URL(0))));
         $action = strtolower(trim((string)($isAdminPath ? URL(2) : URL(1))));
+        // Ticket workflows stay accessible so users can coordinate pending work.
+        if ($module === 'tickets') {
+            return;
+        }
         if ($action === '') {
             return;
         }

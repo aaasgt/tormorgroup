@@ -70,9 +70,127 @@
 			background-color: var(--bs-tertiary-bg);
 		}
 		.ticket-create-form .form-control:focus,
-		.ticket-create-form .form-select:focus {
+		.ticket-create-form .form-select:focus,
+		.ticket-create-form .ticket-recipient-search:focus {
 			border-color: rgba(13, 110, 253, .65);
 			box-shadow: 0 0 0 .2rem rgba(13, 110, 253, .13);
+		}
+		.ticket-choice-group {
+			display: flex;
+			flex-wrap: wrap;
+			gap: .55rem;
+		}
+		.ticket-choice {
+			position: relative;
+			cursor: pointer;
+		}
+		.ticket-choice-input {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			opacity: 0;
+		}
+		.ticket-choice-badge {
+			display: inline-flex;
+			min-height: 2.45rem;
+			align-items: center;
+			gap: .5rem;
+			padding: .55rem .85rem;
+			border: 1px solid var(--bs-border-color);
+			border-radius: 999px;
+			background: var(--bs-body-bg);
+			color: var(--bs-body-color);
+			font-size: .875rem;
+			font-weight: 600;
+			transition: color .15s ease, background-color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+		}
+		.ticket-choice:hover .ticket-choice-badge {
+			transform: translateY(-1px);
+			border-color: rgba(13, 110, 253, .45);
+			box-shadow: 0 .3rem .8rem rgba(20, 35, 60, .08);
+		}
+		.ticket-choice-input:checked + .ticket-choice-badge {
+			border-color: var(--bs-primary);
+			background: rgba(13, 110, 253, .1);
+			color: var(--bs-primary);
+			box-shadow: inset 0 0 0 1px var(--bs-primary);
+		}
+		.ticket-choice-input:focus-visible + .ticket-choice-badge {
+			outline: 3px solid rgba(13, 110, 253, .28);
+			outline-offset: 2px;
+		}
+		.ticket-recipient-picker {
+			padding: 1rem;
+			border: 1px solid var(--bs-border-color);
+			border-radius: .85rem;
+			background: var(--bs-tertiary-bg);
+		}
+		.ticket-recipient-toolbar {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: .55rem;
+			margin-bottom: .85rem;
+		}
+		.ticket-recipient-search {
+			min-height: 2.55rem;
+			flex: 1 1 210px;
+			border: 1px solid var(--bs-border-color);
+			border-radius: .65rem;
+			background: var(--bs-body-bg);
+			color: var(--bs-body-color);
+			padding: .55rem .75rem;
+		}
+		.ticket-recipient-list {
+			display: flex;
+			flex-wrap: wrap;
+			gap: .55rem;
+		}
+		.ticket-recipient-choice { display: inline-flex; }
+		.ticket-recipient-badge {
+			min-height: 2.7rem;
+			padding: .45rem .8rem .45rem .5rem;
+		}
+		.ticket-recipient-indicator {
+			display: inline-block;
+			width: .55rem;
+			height: .55rem;
+			flex: 0 0 auto;
+			border-radius: 50%;
+			background: #98a2b3;
+		}
+		.ticket-recipient-indicator.is-online {
+			background: #198754;
+			box-shadow: 0 0 0 3px rgba(25, 135, 84, .12);
+		}
+		.ticket-recipient-selection {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			justify-content: space-between;
+			gap: .5rem;
+			margin-top: .85rem;
+			padding-top: .75rem;
+			border-top: 1px solid var(--bs-border-color);
+			color: var(--bs-secondary-color);
+			font-size: .82rem;
+		}
+		.ticket-create-section-title {
+			margin: 0 0 .55rem;
+			font-size: .9rem;
+			font-weight: 700;
+		}
+		.ticket-create-section-help {
+			margin: 0 0 .75rem;
+			color: var(--bs-secondary-color);
+			font-size: .82rem;
+		}
+		[data-bs-theme="dark"] .ticket-choice-badge {
+			background: var(--bs-tertiary-bg);
+		}
+		@media (prefers-reduced-motion: reduce) {
+			.ticket-choice-badge { transition: none; }
+			.ticket-choice:hover .ticket-choice-badge { transform: none; }
 		}
 		.ticket-create-online {
 			padding: .8rem 1rem;
@@ -158,43 +276,64 @@
 				</div>
 	 
 			<div class="mb-4">
-				<label for="subject" class="form-label">Subject</label>
-				<select class="form-select" name="subject" id="subject" required>
-				  <option value="">---Select---</option>
-				  <?php $subjectOptions = $subjectOptions ?? []; ?>
+				<div class="form-label">Subject</div>
+				<p class="ticket-create-section-help">Choose the category that best fits your request.</p>
+				<div class="ticket-choice-group" role="radiogroup" aria-label="Ticket subject">
+				  <?php $subjectOptions = $subjectOptions ?? []; $oldSubject = old_value('subject'); ?>
 				  <?php if(!empty($subjectOptions)):?>
-				  	<?php foreach($subjectOptions as $opt): $opt = (string)$opt;?>
-				  		<option <?=old_select('subject',$opt)?> value="<?=esc($opt)?>"><?=esc($opt)?></option>
+					<?php foreach($subjectOptions as $opt): $opt = (string)$opt; $isSelected = $oldSubject === $opt;?>
+						<label class="ticket-choice">
+							<input class="ticket-choice-input" type="radio" name="subject" value="<?=esc($opt)?>" <?=$isSelected?'checked':''?>>
+							<span class="ticket-choice-badge"><i class="fa-solid fa-tag" aria-hidden="true"></i><?=esc($opt)?></span>
+						</label>
 				  	<?php endforeach;?>
+				  <?php else: ?>
+					<div class="text-warning small">No ticket subjects are currently available.</div>
 				  <?php endif;?>
-				</select>
+				</div>
 				<?php if(!empty($errors['subject'])): ?>
 				  <small class="text-danger"><?=esc((string)$errors['subject'])?></small>
 				<?php endif ?>
 			</div>
 
-            <!-- Assign Dropdown -->
-            <div class="mb-4">
-                <label for="assigned" class="form-label">Send to</label>
-                <select class="form-select assigned" name="assigned" id="assigned" required>
-				  <option value="">---Select---</option>
-				  <?php if(!empty($users)):?>
-				  	<?php foreach ($users as $user): ?>				  		
-						<?php
-							$isOnline = tickets_user_is_online($user->id ?? 0, $onlineUserIds ?? []);
-							$name = trim((string)($user->first_name ?? '') . ' ' . (string)($user->last_name ?? ''));
-						?>
-				  		<option <?=old_select('assigned',$user->id ?? '', '')?> value="<?=$user->id ?? '' ?>">
-							<?=esc($name)?> <?=$isOnline ? '(Online)' : '(Offline)'?>
-						</option>
-				  	<?php endforeach;?>
-				  <?php endif;?>
-			  </select>
-			  <?php if(empty($users)): ?>
-			  	<small class="text-warning d-block mt-1">No users have created a cashdrawer today.</small>
-			  <?php else: ?>
-			  	<small class="text-muted d-block mt-1">Only users with today&apos;s cashdrawer are listed. Online users are marked in the dropdown.</small>
-			  <?php endif; ?>
+			<div class="mb-4">
+				<div class="form-label">Send to</div>
+				<p class="ticket-create-section-help">Select one or more teammates to receive and respond to this ticket.</p>
+				<div class="ticket-recipient-picker">
+					<div class="ticket-recipient-toolbar">
+						<input type="search" class="ticket-recipient-search" id="ticketRecipientSearch" placeholder="Find a teammate..." aria-label="Search ticket recipients">
+						<button class="btn btn-sm btn-outline-primary rounded-pill" type="button" id="ticketSelectOnline" <?=empty($users)?'disabled':''?>>
+							<i class="fa-solid fa-circle me-1" aria-hidden="true"></i>Select online
+						</button>
+						<button class="btn btn-sm btn-outline-secondary rounded-pill" type="button" id="ticketClearRecipients">Clear</button>
+					</div>
+					<?php if(!empty($users)):?>
+						<div class="ticket-recipient-list" role="group" aria-label="Ticket recipients">
+							<?php foreach ($users as $user): ?>
+								<?php
+									$recipientId = (int)($user->id ?? 0);
+									$isOnline = tickets_user_is_online($recipientId, $onlineUserIds ?? []);
+									$name = trim((string)($user->first_name ?? '') . ' ' . (string)($user->last_name ?? ''));
+									$name = $name !== '' ? $name : 'User #' . $recipientId;
+								?>
+								<label class="ticket-choice ticket-recipient-choice" data-recipient-name="<?=esc(strtolower($name))?>" data-online="<?=$isOnline?'1':'0'?>">
+									<input class="ticket-choice-input ticket-recipient-input" type="checkbox" name="assigned[]" value="<?=$recipientId?>">
+									<span class="ticket-choice-badge ticket-recipient-badge">
+										<span class="ticket-recipient-indicator <?=$isOnline?'is-online':''?>" aria-hidden="true"></span>
+										<span><?=esc($name)?></span>
+										<?php if($isOnline): ?><span class="badge rounded-pill text-bg-success">Online</span><?php endif; ?>
+									</span>
+								</label>
+							<?php endforeach;?>
+						</div>
+						<div class="ticket-recipient-selection">
+							<span id="ticketRecipientCount" role="status" aria-live="polite">No recipients selected</span>
+							<span>Recipients need a cashdrawer created today.</span>
+						</div>
+					<?php else: ?>
+						<div class="alert alert-warning mb-0">No users have created a cashdrawer today.</div>
+					<?php endif; ?>
+				</div>
                 <?php if(!empty($errors['assigned'])): ?>
                     <small class="text-danger"><?=esc((string)$errors['assigned'])?></small>
                 <?php endif ?>
@@ -208,12 +347,14 @@
 				<?php endif ?>
 			</div>
 
-            <!-- Status Dropdown -->
             <div class="mb-4">
-                <label for="status" class="form-label">Status</label>
-                <select name="status" id="status" class="form-select" required>
-                    <option value="Open" <?=old_select('status', 'Open')?> selected readonly>Open</option>
-                </select>
+                <div class="form-label">Initial status</div>
+				<div class="ticket-choice-group" role="radiogroup" aria-label="Initial ticket status">
+					<label class="ticket-choice">
+						<input class="ticket-choice-input" type="radio" name="status" value="Open" checked>
+						<span class="ticket-choice-badge"><i class="fa-regular fa-folder-open" aria-hidden="true"></i>Open</span>
+					</label>
+				</div>
                 <?php if(!empty($errors['status'])): ?>
                     <small class="text-danger"><?=esc((string)$errors['status'])?></small>
                 <?php endif ?>
@@ -292,6 +433,15 @@
 					return;
 				}
 
+				if(!form.querySelector('input[name="subject"]:checked')){
+					ticketSwal('Choose a Subject', 'Select a ticket subject before continuing.', 'error');
+					return;
+				}
+				if(!form.querySelector('input[name="assigned[]"]:checked')){
+					ticketSwal('Choose Recipients', 'Select at least one teammate to receive this ticket.', 'error');
+					return;
+				}
+
 				let inputs = form.querySelectorAll("input,select,textarea");
 
 				if(progress && progressBar){
@@ -302,6 +452,7 @@
 
 				let myform = new FormData();
 				for (var i = 0; i < inputs.length; i++) {
+					if(!inputs[i].name) continue;
 
 					if(inputs[i].type == 'file'){
 						if(image_added)
@@ -402,6 +553,52 @@
 					}
 			},
  
+		}
+
+		const initTicketRecipientPicker = function(){
+			const form = document.querySelector('.ticket-create-form');
+			if(!form) return;
+			const countLabel = document.getElementById('ticketRecipientCount');
+			const recipientInputs = Array.from(form.querySelectorAll('.ticket-recipient-input'));
+			const updateRecipientCount = function(){
+				if(!countLabel) return;
+				const count = recipientInputs.filter(input => input.checked).length;
+				countLabel.textContent = count === 0
+					? 'No recipients selected'
+					: count + (count === 1 ? ' recipient selected' : ' recipients selected');
+			};
+			recipientInputs.forEach(input => input.addEventListener('change', updateRecipientCount));
+			const search = document.getElementById('ticketRecipientSearch');
+			if(search){
+				search.addEventListener('input', function(){
+					const term = search.value.trim().toLowerCase();
+					form.querySelectorAll('.ticket-recipient-choice').forEach(choice => {
+						choice.classList.toggle('d-none', term !== '' && !String(choice.dataset.recipientName || '').includes(term));
+					});
+				});
+			}
+			const selectOnline = document.getElementById('ticketSelectOnline');
+			if(selectOnline){
+				selectOnline.addEventListener('click', function(){
+					recipientInputs.forEach(input => {
+						if(input.closest('.ticket-recipient-choice')?.dataset.online === '1') input.checked = true;
+					});
+					updateRecipientCount();
+				});
+			}
+			const clearRecipients = document.getElementById('ticketClearRecipients');
+			if(clearRecipients){
+				clearRecipients.addEventListener('click', function(){
+					recipientInputs.forEach(input => { input.checked = false; });
+					updateRecipientCount();
+				});
+			}
+			updateRecipientCount();
+		};
+		if(document.readyState === 'loading'){
+			document.addEventListener('DOMContentLoaded', initTicketRecipientPicker, {once: true});
+		}else{
+			initTicketRecipientPicker();
 		}
 
 	</script>

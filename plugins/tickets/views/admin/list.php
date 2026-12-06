@@ -224,8 +224,12 @@
 							$ticketId = esc($row->id ?? '');
 							$subject = esc($row->subject ?? '');
 							$dateCreated = get_date_time($row->date_created ?? '');
-							$assignedName = trim(($row->assigned_first_name ?? '') . ' ' . ($row->assigned_last_name ?? ''));
-							$assignedName = $assignedName !== '' ? $assignedName : 'Unassigned';
+							$assignedNamesLabel = trim((string)($row->assigned_names ?? ''));
+							if ($assignedNamesLabel === '') {
+								$assignedName = trim(($row->assigned_first_name ?? '') . ' ' . ($row->assigned_last_name ?? ''));
+								$assignedNamesLabel = $assignedName;
+							}
+							$assignedNamesLabel = $assignedNamesLabel !== '' ? $assignedNamesLabel : 'Unassigned';
 						?>
 						<tr>
 							<td class="d-lg-none">
@@ -238,7 +242,7 @@
 									<?=$subject?>
 								</div>
 								<div class="small text-muted">Sent by: <?=esc(trim(($row->user_first_name ?? '') . ' ' . ($row->user_last_name ?? '')))?> <?=tickets_online_indicator_html($row->created_by ?? 0, $onlineUserIds ?? [])?></div>
-								<div class="small text-muted">Assigned: <?=esc($assignedName)?> <?=tickets_online_indicator_html($row->assigned ?? 0, $onlineUserIds ?? [])?></div>
+								<div class="small text-muted">Assigned to: <?=esc($assignedNamesLabel)?></div>
 								<div class="small text-muted"><?=$dateCreated?></div>
 							</td>
 							<td class="d-lg-none">
@@ -327,8 +331,8 @@
 								</div>
 								<div class="ticket-party">
 									<span><img src="<?=get_image($row->assigned_image)?>" alt=""></span>
-									<span class="ticket-party-label">Assigned:</span>
-								 	<?=$row->assigned_first_name ?? ''?> <?=$row->assigned_last_name ?? 'Unassigned' ?> <?=tickets_online_indicator_html($row->assigned ?? 0, $onlineUserIds ?? [])?>
+									<span class="ticket-party-label">Assigned to:</span>
+									<?=esc($assignedNamesLabel)?>
 								</div>
 								</div>
 

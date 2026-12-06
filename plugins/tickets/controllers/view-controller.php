@@ -47,7 +47,7 @@ if (!empty($row)) {
                 $params = ['find' => $searchTerm];
                 $scopeSql = '';
                 if (!$canViewAllTickets) {
-                    $scopeSql = ' AND (m.created_by = :user_id OR m.assigned = :user_id) ';
+                    $scopeSql = ' AND (m.created_by = :user_id OR m.assigned = :user_id OR EXISTS (SELECT 1 FROM ticket_recipients tr WHERE tr.ticket_id = m.id AND tr.user_id = :user_id)) ';
                     $params['user_id'] = $user_id;
                 }
                 $query = "
@@ -76,7 +76,7 @@ if (!empty($row)) {
                 $params = [];
                 $scopeSql = '';
                 if (!$canViewAllTickets) {
-                    $scopeSql = 'WHERE (m.created_by = :user_id OR m.assigned = :user_id)';
+                    $scopeSql = 'WHERE (m.created_by = :user_id OR m.assigned = :user_id OR EXISTS (SELECT 1 FROM ticket_recipients tr WHERE tr.ticket_id = m.id AND tr.user_id = :user_id))';
                     $params['user_id'] = $user_id;
                 }
                 $query = "
@@ -209,7 +209,7 @@ if (!empty($row)) {
     $params = [];
     $scopeSql = '';
     if (!$canViewAllTickets) {
-        $scopeSql = 'WHERE (m.created_by = :user_id OR m.assigned = :user_id)';
+        $scopeSql = 'WHERE (m.created_by = :user_id OR m.assigned = :user_id OR EXISTS (SELECT 1 FROM ticket_recipients tr WHERE tr.ticket_id = m.id AND tr.user_id = :user_id))';
         $params['user_id'] = $user_id;
     }
     $query = "

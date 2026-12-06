@@ -23,6 +23,9 @@ if(!$db->table_exists($tables)){
 	die;
 }
 
+require_once plugin_path('helpers/recipients.php');
+tickets_ensure_recipient_schema($db);
+
 /** set ticket permissions for this plugin **/
 add_filter('permissions',function($permissions){
 
@@ -174,7 +177,11 @@ if(!function_exists('tickets_unread_response_count')){
 				 INNER JOIN tickets AS t ON t.id = r.ticket_id
 				 WHERE r.seen = 0
 				 AND r.created_by != :uid
-				 AND (t.created_by = :uid OR t.assigned = :uid)",
+				 AND (t.created_by = :uid OR t.assigned = :uid
+					OR EXISTS (
+						SELECT 1 FROM ticket_recipients tr
+						WHERE tr.ticket_id = t.id AND tr.user_id = :uid
+					))",
 				['uid' => $userId]
 			) ?: [];
 			$unreadResponses = (int)($rows[0]->cnt ?? 0);
@@ -182,7 +189,10 @@ if(!function_exists('tickets_unread_response_count')){
 			$rows = $db->query(
 				"SELECT COUNT(t.id) AS cnt
 				 FROM tickets AS t
-				 WHERE t.assigned = :uid
+				 WHERE (t.assigned = :uid OR EXISTS (
+					SELECT 1 FROM ticket_recipients tr
+					WHERE tr.ticket_id = t.id AND tr.user_id = :uid
+				 ))
 				 AND t.created_by != :uid
 				 AND LOWER(COALESCE(t.status,'')) != 'closed'
 				 AND NOT EXISTS (
@@ -402,10 +412,13 @@ add_action('controller',function(){
 				u.image AS user_image,
 				u_assigned.first_name AS assigned_first_name,
 				u_assigned.last_name AS assigned_last_name,
-				u_assigned.image AS assigned_image
+				u_assigned.image AS assigned_image,
+				ticket_recipient_summary.assigned_user_ids,
+				ticket_recipient_summary.assigned_names
 			 FROM tickets AS m
 			 LEFT JOIN users AS u ON m.created_by = u.id
 			 LEFT JOIN users AS u_assigned ON m.assigned = u_assigned.id
+			 " . tickets_recipient_summary_join('m') . "
 			 WHERE m.id = :id
 			 LIMIT 1",
 			['id'=>$ticketId]
@@ -413,7 +426,8 @@ add_action('controller',function(){
 		$row = $ticketRows[0] ?? null;
 		$createdBy = (int)($row->created_by ?? 0);
 		$assignedTo = (int)($row->assigned ?? 0);
-		if(empty($row) || (!tickets_user_can_view_all() && $createdBy !== $user_id && $assignedTo !== $user_id)){
+		$isRecipient = !empty($row) && tickets_user_is_ticket_recipient($ticketId, $user_id, $db);
+		if(empty($row) || (!tickets_user_can_view_all() && $createdBy !== $user_id && $assignedTo !== $user_id && !$isRecipient)){
 			echo json_encode(['success'=>false,'message'=>'Ticket not found or access denied.','data'=>[]]);
 			exit;
 		}
@@ -464,6 +478,8 @@ add_action('controller',function(){
 					'creator_name'=>trim((string)(($row->user_first_name ?? '').' '.($row->user_last_name ?? ''))),
 					'creator_image'=>get_image($row->user_image ?? null),
 					'assigned'=>$assignedTo,
+					'assigned_user_ids'=>(string)($row->assigned_user_ids ?? ''),
+					'assigned_names'=>(string)($row->assigned_names ?? ''),
 				],
 				'responses'=>$responses,
 				'total_unseen'=>tickets_unread_response_count($user_id),
@@ -489,7 +505,8 @@ add_action('controller',function(){
 		$ticketRow = $ticket->first(['id'=>$ticketId]);
 		$createdBy = (int)($ticketRow->created_by ?? 0);
 		$assignedTo = (int)($ticketRow->assigned ?? 0);
-		if(empty($ticketRow) || (!tickets_user_can_view_all() && $createdBy !== $user_id && $assignedTo !== $user_id)){
+		$isRecipient = !empty($ticketRow) && tickets_user_is_ticket_recipient($ticketId, $user_id);
+		if(empty($ticketRow) || (!tickets_user_can_view_all() && $createdBy !== $user_id && $assignedTo !== $user_id && !$isRecipient)){
 			echo json_encode(['success'=>false,'data'=>[]]);
 			exit;
 		}
@@ -549,7 +566,8 @@ add_action('controller',function(){
 		$ticketRow = $ticket->first(['id'=>$ticketId]);
 		$createdBy = (int)($ticketRow->created_by ?? 0);
 		$assignedTo = (int)($ticketRow->assigned ?? 0);
-		if(empty($ticketRow) || (!tickets_user_can_view_all() && $createdBy !== $user_id && $assignedTo !== $user_id)){
+		$isRecipient = !empty($ticketRow) && tickets_user_is_ticket_recipient($ticketId, $user_id);
+		if(empty($ticketRow) || (!tickets_user_can_view_all() && $createdBy !== $user_id && $assignedTo !== $user_id && !$isRecipient)){
 			echo json_encode(['success'=>false]);
 			exit;
 		}
@@ -582,7 +600,8 @@ add_action('controller',function(){
 		$ticketRow = $ticket->first(['id'=>$ticketId]);
 		$createdBy = (int)($ticketRow->created_by ?? 0);
 		$assignedTo = (int)($ticketRow->assigned ?? 0);
-		if(empty($ticketRow) || (!tickets_user_can_view_all() && $createdBy !== $user_id && $assignedTo !== $user_id)){
+		$isRecipient = !empty($ticketRow) && tickets_user_is_ticket_recipient($ticketId, $user_id);
+		if(empty($ticketRow) || (!tickets_user_can_view_all() && $createdBy !== $user_id && $assignedTo !== $user_id && !$isRecipient)){
 			echo json_encode(['success'=>false,'data'=>[]]);
 			exit;
 		}
@@ -632,7 +651,10 @@ add_action('controller',function(){
 				"SELECT COALESCE(MAX(id), 0) AS latest_id,
 				        SUM(CASE WHEN id > :after_id THEN 1 ELSE 0 END) AS new_count
 				 FROM tickets
-				 WHERE assigned = :uid
+				 WHERE (assigned = :uid OR EXISTS (
+					SELECT 1 FROM ticket_recipients tr
+					WHERE tr.ticket_id = tickets.id AND tr.user_id = :uid
+				 ))
 				 AND created_by != :uid",
 				['uid'=>$user_id, 'after_id'=>$ticketAfter]
 			) ?: [];
@@ -647,7 +669,11 @@ add_action('controller',function(){
 				 FROM ticket_responses AS r
 				 INNER JOIN tickets AS t ON t.id = r.ticket_id
 				 WHERE r.created_by != :uid
-				 AND (t.created_by = :uid OR t.assigned = :uid)",
+				 AND (t.created_by = :uid OR t.assigned = :uid
+					OR EXISTS (
+						SELECT 1 FROM ticket_recipients tr
+						WHERE tr.ticket_id = t.id AND tr.user_id = :uid
+					))",
 				['uid'=>$user_id, 'after_id'=>$responseAfter]
 			) ?: [];
 			$latestResponseId = (int)($rows[0]->latest_id ?? 0);
@@ -685,7 +711,8 @@ add_action('controller',function(){
 			$row = $ticket->first(['id'=>$id]);
 			$createdBy = (int)($row->created_by ?? 0);
 			$assignedTo = (int)($row->assigned ?? 0);
-			if(URL(2) == 'view' && !empty($row) && !tickets_user_can_view_all() && $createdBy !== (int)$user_id && $assignedTo !== (int)$user_id){
+			$isRecipient = !empty($row) && tickets_user_is_ticket_recipient((int)$id, (int)$user_id);
+			if(URL(2) == 'view' && !empty($row) && !tickets_user_can_view_all() && $createdBy !== (int)$user_id && $assignedTo !== (int)$user_id && !$isRecipient){
 				$row = [];
 			}
 		}
@@ -817,18 +844,25 @@ add_action('basic-admin_main_content',function(){
 			        u_updated.image AS updated_by_image,
 			        u_assigned.first_name AS assigned_first_name, 
 			        u_assigned.last_name AS assigned_last_name, 
-			        u_assigned.image AS assigned_image
+			        u_assigned.image AS assigned_image,
+			        ticket_recipient_summary.assigned_user_ids,
+			        ticket_recipient_summary.assigned_names
 			    FROM tickets AS m 
 			    LEFT JOIN users AS u ON m.created_by = u.id 
 			    LEFT JOIN users AS u_updated ON m.updated_by = u_updated.id 
 			    LEFT JOIN users AS u_assigned ON m.assigned = u_assigned.id 
+			    " . tickets_recipient_summary_join('m') . "
 			    LEFT JOIN ticket_responses AS responses ON m.id = responses.ticket_id 
 			    WHERE m.id = :id 
 			    LIMIT 1";
 
 				$params = ['id'=>$id];
 				if(!tickets_user_can_view_all()){
-					$query = str_replace('WHERE m.id = :id', 'WHERE m.id = :id AND (m.created_by = :user_id OR m.assigned = :user_id)', $query);
+					$query = str_replace(
+						'WHERE m.id = :id',
+						'WHERE m.id = :id AND (m.created_by = :user_id OR m.assigned = :user_id OR EXISTS (SELECT 1 FROM ticket_recipients tr WHERE tr.ticket_id = m.id AND tr.user_id = :user_id))',
+						$query
+					);
 					$params['user_id'] = $user_id;
 				}
 
@@ -880,7 +914,7 @@ add_action('basic-admin_main_content',function(){
 			$params = [];
 			$permissionWhere = '';
 			if (!tickets_user_can_view_all()) {
-				$permissionWhere = ' WHERE (m.created_by = :user_id OR m.assigned = :user_id) ';
+				$permissionWhere = ' WHERE (m.created_by = :user_id OR m.assigned = :user_id OR EXISTS (SELECT 1 FROM ticket_recipients tr WHERE tr.ticket_id = m.id AND tr.user_id = :user_id)) ';
 				$params['user_id'] = $user_id;
 			}
 
@@ -897,6 +931,13 @@ add_action('basic-admin_main_content',function(){
 					OR u.last_name LIKE :find
 					OR u_assigned.first_name LIKE :find
 					OR u_assigned.last_name LIKE :find
+					OR EXISTS (
+						SELECT 1
+						FROM ticket_recipients tr_search
+						LEFT JOIN users u_search ON u_search.id = tr_search.user_id
+						WHERE tr_search.ticket_id = m.id
+						AND (u_search.first_name LIKE :find OR u_search.last_name LIKE :find)
+					)
 				) ';
 				$extraPrefix = ' AND ';
 				$params['find'] = '%' . $find . '%';
@@ -983,12 +1024,15 @@ add_action('basic-admin_main_content',function(){
 					u_assigned.first_name AS assigned_first_name,
 					u_assigned.last_name AS assigned_last_name,
 					u_assigned.image AS assigned_image,
+					ticket_recipient_summary.assigned_user_ids,
+					ticket_recipient_summary.assigned_names,
 					COUNT(responses.id) AS total_responses,
 					SUM(CASE WHEN responses.seen = 0 THEN 1 ELSE 0 END) AS unseen_responses
 				FROM tickets AS m
 				LEFT JOIN users AS u ON m.created_by = u.id
 				LEFT JOIN users AS u_updated ON m.updated_by = u_updated.id
 				LEFT JOIN users AS u_assigned ON m.assigned = u_assigned.id
+				" . tickets_recipient_summary_join('m') . "
 				LEFT JOIN ticket_responses AS responses ON m.id = responses.ticket_id
 				$permissionWhere
 				$extraWhere

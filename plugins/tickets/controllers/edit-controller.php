@@ -44,30 +44,51 @@ if(!empty($row))
 
 			$postdata['updated_by'] = $user_id;
 
-			$ticket->update($row->id,$postdata);
+			try {
+				$db = new \Core\Database;
+				if (!$db->beginTransaction()) {
+					throw new \RuntimeException('Unable to start ticket update.');
+				}
+				$ticket->update($row->id, $postdata);
+				if ($ticket->has_error) {
+					throw new \RuntimeException('Unable to update ticket details.');
+				}
+				if (array_key_exists('assigned', $postdata) && (string)$postdata['assigned'] !== (string)($row->assigned ?? '')) {
+					$recipientIds = (int)$postdata['assigned'] > 0 ? [(int)$postdata['assigned']] : [];
+					tickets_sync_ticket_recipients((int)$row->id, $recipientIds, $db);
+				}
+				if (!$db->commit()) {
+					throw new \RuntimeException('Unable to save ticket recipients.');
+				}
+			} catch (\Throwable $e) {
+				if (isset($db) && $db->inTransaction()) {
+					$db->rollBack();
+				}
+				error_log('[Tickets] Ticket update failed: ' . $e->getMessage());
+				$ticket->errors['assigned'] = 'Unable to update the ticket. Please try again.';
+			}
 
-			//log changes in the log table
-			$action 							= 'updated';
-			$subject 							= $postdata['subject'];
-			$status 							= $postdata['status'];
-			$transaction 					= " ticket  #: $row->id with subject: :". $subject ." and status : ". $postdata['status'];
-			$transaction_id 				= $row->id;
-			$table 								= 'tickets';
-			$description 					= "$username $action a $transaction  to $table";
-			$date_created 					= date("Y-m-d H:i:s");
+			if (empty($ticket->errors)) {
+				$action = 'updated';
+				$subject = $postdata['subject'];
+				$transaction = " ticket #: $row->id with subject: " . $subject . " and status: " . $postdata['status'];
+				$table = 'tickets';
+				$description = "$username $action a $transaction to $table";
+				$date_created = date("Y-m-d H:i:s");
 
-		    $log = new \Tickets\Log;
-		    $log_activity = $log->insert([
-			 	'table_name'=>$table,
-			 	'action'=>$action,
-			 	'user_id'=>$user_id,
-			 	'user_name'=>$username,
-			 	'description'=>$description,
-			 	'date_created'=>$date_created,
-			 ]);
+				$log = new \Tickets\Log;
+				$log->insert([
+					'table_name' => $table,
+					'action' => $action,
+					'user_id' => $user_id,
+					'user_name' => $username,
+					'description' => $description,
+					'date_created' => $date_created,
+				]);
 
-		    $info['success'] = true;
-			$info['message'] = "Ticket updated successfully!";
+				$info['success'] = true;
+				$info['message'] = "Ticket updated successfully!";
+			}
 		}
 	}
 
