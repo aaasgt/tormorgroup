@@ -414,7 +414,10 @@ add_action('controller',function(){
 				u_assigned.last_name AS assigned_last_name,
 				u_assigned.image AS assigned_image,
 				ticket_recipient_summary.assigned_user_ids,
-				ticket_recipient_summary.assigned_names
+				ticket_recipient_summary.assigned_names,
+				(SELECT MAX(activity_responses.date_created)
+				 FROM ticket_responses AS activity_responses
+				 WHERE activity_responses.ticket_id = m.id) AS last_response_date
 			 FROM tickets AS m
 			 LEFT JOIN users AS u ON m.created_by = u.id
 			 LEFT JOIN users AS u_assigned ON m.assigned = u_assigned.id
@@ -449,6 +452,12 @@ add_action('controller',function(){
 		}catch(\Throwable $e){}
 
 		$responses = [];
+		$activityDates = array_filter([
+			(string)($row->date_created ?? ''),
+			(string)($row->date_updated ?? ''),
+			...array_map(static fn($response) => (string)($response->date_created ?? ''), $responseRows),
+		], static fn($date) => $date !== '' && strtotime($date) !== false);
+		$lastActivity = !empty($activityDates) ? max($activityDates) : '';
 		foreach($responseRows as $r){
 			if(!is_object($r)) continue;
 			$fullname = trim((string)(($r->first_name ?? '').' '.($r->last_name ?? '')));
@@ -474,6 +483,7 @@ add_action('controller',function(){
 					'description'=>(string)($row->description ?? ''),
 					'status'=>(string)($row->status ?? ''),
 					'date_created'=>!empty($row->date_created) ? get_date_time($row->date_created) : '',
+					'last_activity'=>!empty($lastActivity) ? get_date_time($lastActivity) : '',
 					'created_by'=>$createdBy,
 					'creator_name'=>trim((string)(($row->user_first_name ?? '').' '.($row->user_last_name ?? ''))),
 					'creator_image'=>get_image($row->user_image ?? null),
@@ -1125,7 +1135,8 @@ add_action('basic-admin_main_content',function(){
 					ticket_recipient_summary.assigned_user_ids,
 					ticket_recipient_summary.assigned_names,
 					COUNT(responses.id) AS total_responses,
-					SUM(CASE WHEN responses.seen = 0 THEN 1 ELSE 0 END) AS unseen_responses
+					SUM(CASE WHEN responses.seen = 0 THEN 1 ELSE 0 END) AS unseen_responses,
+					MAX(responses.date_created) AS last_response_date
 				FROM tickets AS m
 				LEFT JOIN users AS u ON m.created_by = u.id
 				LEFT JOIN users AS u_updated ON m.updated_by = u_updated.id

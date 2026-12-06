@@ -21,6 +21,11 @@
 		$activeView = strtolower(trim((string)($quickView ?? old_value('view', 'all', 'get'))));
 		$viewCounts = $viewCounts ?? [];
 		$onlineCount = count($onlineUserRows ?? []);
+		$hasTicketFilters = !empty(old_value('find','','get'))
+			|| ($statusVal !== '' && $statusVal !== 'all')
+			|| ($activeView !== '' && $activeView !== 'all')
+			|| !empty(old_value('date_from','','get'))
+			|| !empty(old_value('date_to','','get'));
 	?>
 
 	<?php if($isAjax): ?>
@@ -63,26 +68,60 @@
     }
     .tickets-page #tickets-table-container { margin:0; }
     .tickets-page table { margin:0; }
+    .tickets-page .tickets-table-shell table {
+        border-collapse:separate;
+        border-spacing:0 .55rem;
+        margin-top:-.55rem;
+    }
     .tickets-page thead th {
         padding:.8rem .9rem; border:0; background:var(--bs-tertiary-bg)!important;
         color:var(--bs-secondary-color)!important; font-size:.72rem; font-weight:750;
         letter-spacing:.07em; text-transform:uppercase; white-space:nowrap;
     }
-    .tickets-page tbody td { padding:.9rem; border-color:var(--bs-border-color); vertical-align:middle; }
-    .tickets-page tbody tr { transition:background-color .15s ease; }
-    .tickets-page tbody tr:hover { background:rgba(13,110,253,.045); }
+    .tickets-page tbody td {
+        padding:.95rem; border-top:1px solid var(--bs-border-color);
+        border-bottom:1px solid var(--bs-border-color); vertical-align:middle;
+        background:var(--bs-body-bg); transition:background-color .15s ease,border-color .15s ease;
+    }
+    .tickets-page tbody td:first-child {
+        border-left:1px solid var(--bs-border-color);
+        border-radius:.8rem 0 0 .8rem;
+    }
+    .tickets-page tbody td:last-child {
+        border-right:1px solid var(--bs-border-color);
+        border-radius:0 .8rem .8rem 0;
+    }
+    .tickets-page tbody tr { filter:drop-shadow(0 .2rem .28rem rgba(20,35,60,.035)); }
+    .tickets-page tbody tr:hover > td {
+        border-color:rgba(13,110,253,.22);
+        background:rgba(13,110,253,.035);
+    }
     .tickets-page .ticket-id-link,.tickets-page .ticket-subject-link { color:var(--bs-body-color); font-weight:650; }
     .tickets-page .ticket-id-link { color:var(--ticket-accent); }
     .tickets-page .ticket-subject-link:hover,.tickets-page .ticket-id-link:hover { color:var(--bs-primary); }
-    .tickets-page .description {
-        width:min(100%,520px); max-width:520px; margin-top:.55rem; padding:.65rem .8rem;
-        border:1px solid rgba(13,110,253,.12); border-radius:.75rem;
-        background:rgba(13,110,253,.055); color:var(--bs-secondary-color);
-        font-size:.78rem; line-height:1.5; white-space:normal; overflow-wrap:anywhere;
+    .tickets-page .ticket-row-id {
+        display:inline-flex; min-width:2.5rem; justify-content:center;
+        padding:.24rem .5rem; border:1px solid rgba(13,110,253,.16);
+        border-radius:.55rem; background:rgba(13,110,253,.07);
+        font-size:.8rem; font-weight:750;
     }
     .tickets-page .ticket-parties { display:grid; gap:.4rem; min-width:190px; }
     .tickets-page .ticket-party { display:flex; align-items:center; gap:.4rem; font-size:.8rem; }
     .tickets-page .ticket-party img { width:1.45rem; height:1.45rem; object-fit:cover; border-radius:50%; }
+    .tickets-page .ticket-subject-line { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
+    .tickets-page .ticket-subject-link { font-size:.95rem; }
+    .tickets-page .ticket-preview {
+        display:-webkit-box; max-width:520px; margin-top:.4rem; overflow:hidden;
+        color:var(--bs-secondary-color); font-size:.8rem; line-height:1.45;
+        overflow-wrap:anywhere; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+    }
+    .tickets-page .ticket-last-activity { color:var(--bs-secondary-color); font-size:.75rem; }
+    .tickets-page .ticket-unseen-count { font-size:.72rem; }
+    .tickets-page .tickets-table-shell[aria-busy="true"] #tickets-table-container { opacity:.55; }
+    .tickets-page .ticket-action-label { margin-left:.25rem; }
+    .tickets-page #tickets-filter-feedback:not(.visually-hidden) {
+        padding:.5rem .9rem; color:var(--bs-secondary-color); font-size:.82rem;
+    }
     .tickets-page .ticket-party-label { color:var(--bs-secondary-color); }
     .tickets-page .tickets-pager-wrap { padding:.9rem; border-top:1px solid var(--bs-border-color); }
     .tickets-page .pagination { gap:.25rem; }
@@ -98,7 +137,14 @@
         .tickets-page .reversal-toolbar > .d-flex:first-child { width:100%; }
         .tickets-page #tickets-search-form { flex:1 1 100%; }
         .tickets-page .tickets-table-shell { border-radius:.7rem; }
-        .tickets-page tbody td { padding:.7rem .55rem; }
+        .tickets-page .tickets-table-shell table { border-spacing:0 .45rem; margin-top:-.45rem; }
+        .tickets-page tbody td { padding:.75rem .65rem; }
+        .tickets-page tbody td:first-child { border-radius:.7rem 0 0 .7rem; }
+        .tickets-page tbody td:last-child { border-radius:0 .7rem .7rem 0; }
+        .tickets-page tbody td.d-lg-none:first-child { min-width:0; }
+        .tickets-page tbody td.d-lg-none:first-child > .d-flex > a {
+            min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+        }
     }
 </style>
 
@@ -232,6 +278,7 @@
 	</div>
 
 <div class="tickets-table-shell">
+<div id="tickets-filter-feedback" class="visually-hidden" role="status" aria-live="polite"></div>
 <div class="table-responsive" id="tickets-table-container">
 	<table class="table table-hover align-middle">
 		<thead>
@@ -252,7 +299,15 @@
 						<?php
 							$ticketId = esc($row->id ?? '');
 							$subject = esc($row->subject ?? '');
-							$dateCreated = get_date_time($row->date_created ?? '');
+							$lastActivityRaw = (string)($row->date_created ?? '');
+							foreach ([(string)($row->date_updated ?? ''), (string)($row->last_response_date ?? '')] as $activityDate) {
+								if ($activityDate !== '' && strtotime($activityDate) !== false
+									&& (strtotime($activityDate) > (strtotime($lastActivityRaw) ?: 0))) {
+									$lastActivityRaw = $activityDate;
+								}
+							}
+							$lastActivity = get_date_time($lastActivityRaw);
+							$preview = trim(preg_replace('/\s+/', ' ', strip_tags((string)($row->description ?? ''))));
 							$assignedNamesLabel = trim((string)($row->assigned_names ?? ''));
 							if ($assignedNamesLabel === '') {
 								$assignedName = trim(($row->assigned_first_name ?? '') . ' ' . ($row->assigned_last_name ?? ''));
@@ -262,17 +317,18 @@
 						?>
 						<tr>
 							<td class="d-lg-none">
-								<div class="fw-bold">
+								<div class="d-flex align-items-center justify-content-between gap-2">
 									<a class="ticket-id-link" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$row->id?>">
-										<?=$ticketId?>
+										#<?=$ticketId?> · <?=$subject?>
 									</a>
+									<?php if (($row->unseen_responses ?? 0) > 0): ?>
+										<span class="badge fw-bolder rounded-pill ticket-unseen-count" data-notification-urgency="serious"><?= (int)$row->unseen_responses ?> new</span>
+									<?php endif; ?>
 								</div>
-								<div class="small text-muted" style="max-width: 320px; white-space: normal;">
-									<?=$subject?>
-								</div>
+								<?php if ($preview !== ''): ?><div class="ticket-preview"><?=esc($preview)?></div><?php endif; ?>
 								<div class="small text-muted">Sent by: <?=esc(trim(($row->user_first_name ?? '') . ' ' . ($row->user_last_name ?? '')))?> <?=tickets_online_indicator_html($row->created_by ?? 0, $onlineUserIds ?? [])?></div>
 								<div class="small text-muted">Assigned to: <?=esc($assignedNamesLabel)?></div>
-								<div class="small text-muted"><?=$dateCreated?></div>
+								<div class="ticket-last-activity">Last activity: <?=esc($lastActivity)?></div>
 							</td>
 							<td class="d-lg-none">
 								<?php
@@ -294,16 +350,13 @@
 								?>
 								<div>
 									<span class="<?= $badgeClass ?>"><?= esc($row->status ?? 'Unknown') ?></span>
-									<?php if (($row->unseen_responses ?? 0) > 0): ?>
-										<span class="badge fw-bolder rounded-pill" data-notification-urgency="serious"><?=$row->unseen_responses ?? 0?></span>
-									<?php endif ?>
 								</div>
 							</td>
 							<td class="d-lg-none text-end">
 								<div class="d-flex justify-content-end gap-2 flex-wrap">
 									<?php if(user_can("view_tickets")):?>
 										<a class="btn btn-primary btn-sm" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$row->id?>" title="View">
-											<i class="fa-solid fa-eye"></i>
+											<i class="fa-solid fa-eye" aria-hidden="true"></i><span class="ticket-action-label">Open</span>
 										</a>
 									<?php endif;?>
 									<?php if(user_can('edit_tickets') AND ($row->status !== 'Closed')):?>
@@ -316,7 +369,7 @@
 
 							<td class="d-none d-lg-table-cell text-nowrap">
 								<a class="ticket-id-link" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$row->id?>">
-									<?=esc($row->id ?? '')?>
+									<span class="ticket-row-id">#<?=esc($row->id ?? '')?></span>
 								</a>
 								<div class="small text-muted"><?=get_date_time($row->date_created ?? '')?></div>
 							</td>
@@ -340,22 +393,23 @@
 							                break;
 							        }
 							    ?>
-								<a class="ticket-subject-link" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$row->id?>">
-									<?=esc($row->subject ?? '')?>
-								</a>
-
-							    <span class="<?= $badgeClass ?>"><?= esc($row->status ?? 'Unknown') ?></span>
-								<?php if (($row->unseen_responses ?? 0) > 0): ?>
-							 	 	 <span class="badge fw-bolder rounded-pill" data-notification-urgency="serious"><?=$row->unseen_responses ?? 0?></span>	
-								<?php endif ?>
-							    <div class="description text-muted"><?=esc(strip_tags($row->description ?? ''))?></div>
+								<div class="ticket-subject-line">
+									<a class="ticket-subject-link" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$row->id?>">
+										<?=esc($row->subject ?? '')?>
+									</a>
+									<span class="<?= $badgeClass ?>"><?= esc($row->status ?? 'Unknown') ?></span>
+									<?php if (($row->unseen_responses ?? 0) > 0): ?>
+										<span class="badge fw-bolder rounded-pill ticket-unseen-count" data-notification-urgency="serious"><?= (int)$row->unseen_responses ?> new replies</span>
+									<?php endif ?>
+								</div>
+								<?php if ($preview !== ''): ?><div class="ticket-preview"><?=esc($preview)?></div><?php endif; ?>
 							</td>
 							<td class="large-screen d-none d-lg-table-cell">
 								<div class="ticket-parties">
 								<div class="ticket-party">
 									<span><img src="<?=get_image($row->user_image)?>" alt=""></span>
 									<span class="ticket-party-label">Sent by:</span>
-								 	<?=$row->user_first_name . ' ' . $row->user_last_name ?> <?=tickets_online_indicator_html($row->created_by ?? 0, $onlineUserIds ?? [])?>
+									<?=esc(trim(($row->user_first_name ?? '') . ' ' . ($row->user_last_name ?? '')))?> <?=tickets_online_indicator_html($row->created_by ?? 0, $onlineUserIds ?? [])?>
 
 								</div>
 								<div class="ticket-party">
@@ -363,6 +417,7 @@
 									<span class="ticket-party-label">Assigned to:</span>
 									<?=esc($assignedNamesLabel)?>
 								</div>
+								<div class="ticket-last-activity">Last activity: <?=esc($lastActivity)?></div>
 								</div>
 
 							</td>
@@ -371,7 +426,7 @@
 								<div class="d-flex justify-content-end gap-2 flex-wrap">
 									<?php if(user_can("view_tickets")):?>
 										<a class="btn btn-primary btn-sm" href="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/view/<?=$row->id?>" title="View">
-											<i class="fa-solid fa-eye"></i>
+											<i class="fa-solid fa-eye" aria-hidden="true"></i><span class="ticket-action-label">Open</span>
 										</a>
 									<?php endif;?>
 								</div>
@@ -380,9 +435,15 @@
 					<?php endforeach?>
 			<?php else:?>
 				<tr>
-					<td colspan="4" class="text-center text-muted py-5">
+					<td colspan="3" class="d-lg-none text-center text-muted py-5">
 						<i class="fa-regular fa-folder-open d-block fs-3 mb-2" aria-hidden="true"></i>
-						No tickets match your filters.
+						<strong class="d-block text-body"><?=$hasTicketFilters ? 'No tickets match these filters.' : 'No tickets yet.'?></strong>
+						<span><?=$hasTicketFilters ? 'Try changing your search or filters to see more tickets.' : 'Tickets you create or receive will appear here.'?></span>
+					</td>
+					<td colspan="4" class="d-none d-lg-table-cell text-center text-muted py-5">
+						<i class="fa-regular fa-folder-open d-block fs-3 mb-2" aria-hidden="true"></i>
+						<strong class="d-block text-body"><?=$hasTicketFilters ? 'No tickets match these filters.' : 'No tickets yet.'?></strong>
+						<span><?=$hasTicketFilters ? 'Try changing your search or filters to see more tickets.' : 'Tickets you create or receive will appear here.'?></span>
 					</td>
 				</tr>
 			<?php endif?>
@@ -470,6 +531,13 @@
 			};
 
 			const fetchAndReplace = async (u) => {
+				const shell = document.querySelector('.tickets-table-shell');
+				const feedback = document.getElementById('tickets-filter-feedback');
+				if (shell) shell.setAttribute('aria-busy', 'true');
+				if (feedback) {
+					feedback.classList.remove('visually-hidden');
+					feedback.textContent = 'Loading tickets…';
+				}
 				try {
 					const res = await fetch(u.toString(), { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
 					if (!res.ok) throw new Error('Ticket filter request failed with status ' + res.status);
@@ -495,11 +563,20 @@
 						if (currentPager && newPager) currentPager.replaceWith(newPager);
 						setHistory(u);
 						renderPager();
+						if (shell) shell.removeAttribute('aria-busy');
+						if (feedback) feedback.textContent = 'Ticket list updated.';
+						window.setTimeout(() => {
+							if (feedback) {
+								feedback.textContent = '';
+								feedback.classList.add('visually-hidden');
+							}
+						}, 2500);
 					} else {
 						throw new Error('Ticket filter response did not contain the ticket list.');
 					}
 				} catch (error) {
 					console.error('Unable to apply ticket filters:', error);
+					if (feedback) feedback.textContent = 'Unable to refresh tickets. Reloading…';
 					const h = new URL(u.toString());
 					h.searchParams.delete('ajax');
 					window.location.href = h.toString();

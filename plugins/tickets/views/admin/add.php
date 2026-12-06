@@ -132,6 +132,19 @@
 			gap: .55rem;
 			margin-bottom: .85rem;
 		}
+		.ticket-recipient-selection {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: .5rem;
+			margin-right: .25rem;
+		}
+		.ticket-selected-recipients {
+			display: flex;
+			flex-wrap: wrap;
+			gap: .4rem;
+			margin: 0 0 .85rem;
+		}
 		.ticket-recipient-search {
 			min-height: 2.55rem;
 			flex: 1 1 210px;
@@ -162,18 +175,6 @@
 		.ticket-recipient-indicator.is-online {
 			background: #198754;
 			box-shadow: 0 0 0 3px rgba(25, 135, 84, .12);
-		}
-		.ticket-recipient-selection {
-			display: flex;
-			flex-wrap: wrap;
-			align-items: center;
-			justify-content: space-between;
-			gap: .5rem;
-			margin-top: .85rem;
-			padding-top: .75rem;
-			border-top: 1px solid var(--bs-border-color);
-			color: var(--bs-secondary-color);
-			font-size: .82rem;
 		}
 		.ticket-create-section-title {
 			margin: 0 0 .55rem;
@@ -263,6 +264,7 @@
 	<form class="ticket-create-form" onsubmit="page.submit(event)" method="post" enctype="multipart/form-data">
 		<div class="ticket-create-card">
 			<?=csrf()?>
+			<input type="hidden" name="status" value="Open">
 			<div class="ticket-create-heading">
 				<span class="ticket-create-heading-icon" aria-hidden="true"><i class="fa-solid fa-ticket"></i></span>
 				<div>
@@ -301,9 +303,12 @@
 				<p class="ticket-create-section-help">Select one or more teammates to receive and respond to this ticket.</p>
 				<div class="ticket-recipient-picker">
 					<div class="ticket-recipient-toolbar">
+						<div class="ticket-recipient-selection">
+							<span id="ticketRecipientCount" class="badge rounded-pill text-bg-primary" role="status" aria-live="polite">No recipients selected</span>
+						</div>
 						<input type="search" class="ticket-recipient-search" id="ticketRecipientSearch" placeholder="Find a teammate..." aria-label="Search ticket recipients">
 						<button class="btn btn-sm btn-outline-primary rounded-pill" type="button" id="ticketSelectOnline" <?=empty($users)?'disabled':''?>>
-							<i class="fa-solid fa-circle me-1" aria-hidden="true"></i>Select online
+							<i class="fa-solid fa-circle me-1" aria-hidden="true"></i>Select online (<?=count(array_filter($users ?? [], static fn($user) => tickets_user_is_online((int)($user->id ?? 0), $onlineUserIds ?? [])))?>)
 						</button>
 						<button class="btn btn-sm btn-outline-secondary rounded-pill" type="button" id="ticketClearRecipients">Clear</button>
 					</div>
@@ -316,7 +321,7 @@
 									$name = trim((string)($user->first_name ?? '') . ' ' . (string)($user->last_name ?? ''));
 									$name = $name !== '' ? $name : 'User #' . $recipientId;
 								?>
-								<label class="ticket-choice ticket-recipient-choice" data-recipient-name="<?=esc(strtolower($name))?>" data-online="<?=$isOnline?'1':'0'?>">
+								<label class="ticket-choice ticket-recipient-choice" data-recipient-name="<?=esc(strtolower($name))?>" data-recipient-label="<?=esc($name)?>" data-online="<?=$isOnline?'1':'0'?>">
 									<input class="ticket-choice-input ticket-recipient-input" type="checkbox" name="assigned[]" value="<?=$recipientId?>">
 									<span class="ticket-choice-badge ticket-recipient-badge">
 										<span class="ticket-recipient-indicator <?=$isOnline?'is-online':''?>" aria-hidden="true"></span>
@@ -326,10 +331,10 @@
 								</label>
 							<?php endforeach;?>
 						</div>
-						<div class="ticket-recipient-selection">
-							<span id="ticketRecipientCount" role="status" aria-live="polite">No recipients selected</span>
-							<span>Recipients need a cashdrawer created today.</span>
+						<div class="ticket-selected-recipients" id="ticketSelectedRecipients" aria-label="Selected recipients">
+							<span class="small text-muted">Selected recipients will appear here.</span>
 						</div>
+						<p class="small text-muted mb-0">Recipients need a cashdrawer created today.</p>
 					<?php else: ?>
 						<div class="alert alert-warning mb-0">No users have created a cashdrawer today.</div>
 					<?php endif; ?>
@@ -347,18 +352,9 @@
 				<?php endif ?>
 			</div>
 
-            <div class="mb-4">
-                <div class="form-label">Initial status</div>
-				<div class="ticket-choice-group" role="radiogroup" aria-label="Initial ticket status">
-					<label class="ticket-choice">
-						<input class="ticket-choice-input" type="radio" name="status" value="Open" checked>
-						<span class="ticket-choice-badge"><i class="fa-regular fa-folder-open" aria-hidden="true"></i>Open</span>
-					</label>
-				</div>
-                <?php if(!empty($errors['status'])): ?>
-                    <small class="text-danger"><?=esc((string)$errors['status'])?></small>
-                <?php endif ?>
-            </div>
+			<?php if(!empty($errors['status'])): ?>
+				<div class="alert alert-danger" role="alert"><?=esc((string)$errors['status'])?></div>
+			<?php endif ?>
  
 	 		<div class="progress my-3 d-none" aria-label="Saving ticket">
 	 			<div class="progress-bar" style="width:0%">0%</div>
@@ -559,13 +555,39 @@
 			const form = document.querySelector('.ticket-create-form');
 			if(!form) return;
 			const countLabel = document.getElementById('ticketRecipientCount');
+			const selectedRecipients = document.getElementById('ticketSelectedRecipients');
 			const recipientInputs = Array.from(form.querySelectorAll('.ticket-recipient-input'));
 			const updateRecipientCount = function(){
-				if(!countLabel) return;
-				const count = recipientInputs.filter(input => input.checked).length;
-				countLabel.textContent = count === 0
-					? 'No recipients selected'
-					: count + (count === 1 ? ' recipient selected' : ' recipients selected');
+				const selected = recipientInputs.filter(input => input.checked);
+				const count = selected.length;
+				if(countLabel) {
+					countLabel.textContent = count === 0
+						? '0 selected'
+						: count + (count === 1 ? ' recipient selected' : ' recipients selected');
+				}
+				if(!selectedRecipients) return;
+				selectedRecipients.replaceChildren();
+				if(count === 0) {
+					const empty = document.createElement('span');
+					empty.className = 'small text-muted';
+					empty.textContent = 'Selected recipients will appear here.';
+					selectedRecipients.appendChild(empty);
+					return;
+				}
+				selected.forEach(input => {
+					const choice = input.closest('.ticket-recipient-choice');
+					const name = choice?.dataset.recipientLabel || 'Recipient';
+					const chip = document.createElement('button');
+					chip.type = 'button';
+					chip.className = 'btn btn-sm btn-outline-primary rounded-pill';
+					chip.textContent = name + ' ×';
+					chip.setAttribute('aria-label', 'Remove ' + name);
+					chip.addEventListener('click', function(){
+						input.checked = false;
+						input.dispatchEvent(new Event('change', {bubbles: true}));
+					});
+					selectedRecipients.appendChild(chip);
+				});
 			};
 			recipientInputs.forEach(input => input.addEventListener('change', updateRecipientCount));
 			const search = document.getElementById('ticketRecipientSearch');
