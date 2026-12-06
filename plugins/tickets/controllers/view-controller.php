@@ -20,6 +20,7 @@ if (!empty($row)) {
     $session = get_session();
     $username = $session->first_name . ' ' . $session->last_name ?? '';
     $user_id = $session->id ?? 0;
+    $currentUserId = (int)$user_id;
 
     // Get the list of online users (ensure it's always an array)
     $onlineUsers = get_online_users() ?: [];
@@ -56,7 +57,7 @@ if (!empty($row)) {
                     u.last_name AS user_last_name, 
                     u.image AS user_image, 
                     COUNT(responses.id) AS total_responses,
-                    SUM(CASE WHEN responses.seen = 0 THEN 1 ELSE 0 END) AS unseen_responses
+                    SUM(CASE WHEN responses.seen = 0 AND responses.created_by <> {$currentUserId} THEN 1 ELSE 0 END) AS unseen_responses
                     FROM tickets AS m 
                     LEFT JOIN users AS u ON m.created_by = u.id 
                     LEFT JOIN ticket_responses AS responses ON m.id = responses.ticket_id 
@@ -85,7 +86,7 @@ if (!empty($row)) {
                     u.last_name AS user_last_name, 
                     u.image AS user_image, 
                     COUNT(responses.id) AS total_responses,
-                    SUM(CASE WHEN responses.seen = 0 THEN 1 ELSE 0 END) AS unseen_responses
+                    SUM(CASE WHEN responses.seen = 0 AND responses.created_by <> {$currentUserId} THEN 1 ELSE 0 END) AS unseen_responses
                     FROM tickets AS m 
                     LEFT JOIN users AS u ON m.created_by = u.id 
                     LEFT JOIN ticket_responses AS responses ON m.id = responses.ticket_id 
@@ -129,69 +130,61 @@ if (!empty($row)) {
             if ($csrf && $files_ok && $response->validate_insert($postdata)) {
                 if (user_can('add_tickets')) {
                     $postdata['date_created'] = date("Y-m-d H:i:s");
-                    $postdata['id'] = time();
+                    $maxResponseRows = $response->query(
+                        "SELECT COALESCE(MAX(id), 0) AS max_id FROM ticket_responses"
+                    ) ?: [];
+                    $postdata['id'] = max(
+                        time(),
+                        ((int)($maxResponseRows[0]->max_id ?? 0)) + 1
+                    );
                     $postdata['seen'] = 0;
 
                     $postdata['sender_id'] = $user_id;
                     $postdata['created_by'] = $user_id;
 
-                    $response->insert($postdata);                   
-
-                    // Update `seen` for online users who are receiving response associated with the ticket
-                    $associatedUsers = [$postdata['sender_id']]; // Users associated with the ticket
-                    foreach ($associatedUsers as $associatedUser) {
-                        $query = "UPDATE ticket_responses SET seen = 1 
-                                  WHERE ticket_id = :ticket_id AND created_by != :associated_user";
-                        $response->query($query, [
-                            'ticket_id' => $row->id,
-                            'associated_user' => $associatedUser
-                        ]);
+                    $response->insert($postdata);
+                    if ($response->has_error && stripos($response->error, 'duplicate') !== false) {
+                        $maxResponseRows = $response->query(
+                            "SELECT COALESCE(MAX(id), 0) AS max_id FROM ticket_responses"
+                        ) ?: [];
+                        $postdata['id'] = ((int)($maxResponseRows[0]->max_id ?? 0)) + 1;
+                        $response->insert($postdata);
+                    }
+                    if ($response->has_error) {
+                        error_log('[Tickets] Unable to save response: ' . $response->error);
+                        http_response_code(500);
+                        echo json_encode([
+                            'success' => false,
+                            'message' => 'Unable to save your response. Please try again.',
+                            'errors' => [],
+                        ], JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
+                        die;
+                    }
+                    $responseId = (int)$postdata['id'];
+                    if ($responseId <= 0) {
+                        error_log('[Tickets] Response was saved without a generated response ID.');
+                        http_response_code(500);
+                        echo json_encode([
+                            'success' => false,
+                            'message' => 'Unable to confirm that your response was saved. Please refresh the ticket.',
+                            'errors' => [],
+                        ], JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
+                        die;
                     }
 
                     $info['success'] = true;
                     $info['message'] = "Response added successfully!";
-                    $info['data'] = [];
-                    if (!empty($postdata['image'])) {
-                           $info['data'] = [
-                            'id' => $postdata['id'],
-                            'ticket_id' => $postdata['ticket_id'],
-                            'response' => $postdata['response'],
-                            'image' => get_image($postdata['image'] ?? null),
-                            'seen' => $postdata['seen'],
-                            'sender_id' => $user_id,
-                            'sender_name' => $username,
-                            'user_image' => get_image($session->image ?? null),
-                            'date_created' => get_date_time($postdata['date_created']),
-                        ];
-                    }else{
-                            $info['data'] = [
-                            'id' => $postdata['id'],
-                            'ticket_id' => $postdata['ticket_id'],
-                            'response' => $postdata['response'],
-                            'seen' => $postdata['seen'],
-                            'sender_id' => $user_id,
-                            'sender_name' => $username,
-                            'user_image' => get_image($session->image ?? null),
-                            'date_created' => get_date_time($postdata['date_created']),
-                        ];
-                    }
-
-                    //log changes in the log table
-                    $action                             = 'added';
-                    $transaction                    = "new  response to ticket #". $postdata['ticket_id'];
-                    $table                              = 'ticket responses';
-                    $description                    = "$username $action a $transaction";
-                    $date_created                   = date("Y-m-d H:i:s");
-
-                    $log = new \Tickets\Log;
-                    $log_activity = $log->insert([
-                        'table_name'=>$table,
-                        'action'=>$action,
-                        'user_id'=>$user_id,
-                        'user_name'=>$username,
-                        'description'=>$description,
-                        'date_created'=>$date_created,
-                     ]);
+                    $info['data'] = [
+                        'id' => $responseId,
+                        'ticket_id' => (int)$postdata['ticket_id'],
+                        'response' => (string)($postdata['response'] ?? ''),
+                        'image' => !empty($postdata['image']) ? get_image($postdata['image']) : null,
+                        'seen' => (int)$postdata['seen'],
+                        'sender_id' => (int)$user_id,
+                        'sender_name' => $username,
+                        'user_image' => get_image($session->image ?? null),
+                        'date_created' => get_date_time($postdata['date_created']),
+                    ];
 
                 } else {
                     $info['errors'][] = "You do not have permission to add responses.";
@@ -200,7 +193,11 @@ if (!empty($row)) {
                 $info['errors'][] = $csrf ? "Response message or image cannot be empty." : "CSRF token verification failed.";
             }
 
-            echo json_encode($info);
+            header('Content-Type: application/json; charset=utf-8');
+            while (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            echo json_encode($info, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
             die;
         }
     }
@@ -219,7 +216,7 @@ if (!empty($row)) {
             u.last_name AS user_last_name, 
             u.image AS user_image, 
             COUNT(responses.id) AS total_responses,
-            SUM(CASE WHEN responses.seen = 0 THEN 1 ELSE 0 END) AS unseen_responses
+            SUM(CASE WHEN responses.seen = 0 AND responses.created_by <> {$currentUserId} THEN 1 ELSE 0 END) AS unseen_responses
         FROM tickets AS m 
         LEFT JOIN users AS u ON m.created_by = u.id 
         LEFT JOIN ticket_responses AS responses ON m.id = responses.ticket_id 

@@ -145,17 +145,99 @@
         }
 
         .ticket-detail-page .chat-area>.card-header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: .35rem .65rem;
             background: var(--bs-tertiary-bg);
             border-bottom: 1px solid var(--bs-border-color);
-            padding: .9rem 1rem;
+            padding: .55rem .8rem;
         }
 
         .ticket-detail-page .ticket-header-subject {
-            margin-bottom: .45rem;
-            font-size: 1.05rem;
+            flex: 1 1 100%;
+            min-width: 0;
+            margin: 0;
+            font-size: .98rem;
             font-weight: 700;
-            line-height: 1.3;
+            line-height: 1.2;
             overflow-wrap: anywhere;
+        }
+
+        .ticket-detail-page .ticket-header-meta {
+            display: flex;
+            flex: 1 1 auto;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: .35rem .55rem;
+            min-width: 0;
+            font-weight: 400;
+        }
+
+        .ticket-detail-page .ticket-header-meta > span {
+            display: inline-flex;
+            align-items: center;
+            gap: .25rem;
+            min-width: 0;
+            max-width: 100%;
+            margin: 0 !important;
+            font-size: .76rem !important;
+            overflow-wrap: anywhere;
+        }
+
+        .ticket-detail-page .ticket-edit-link {
+            position: relative;
+            display: inline-grid;
+            width: 2rem;
+            height: 2rem;
+            flex: 0 0 auto;
+            place-items: center;
+            padding: 0;
+            border-color: var(--bs-border-color);
+            border-radius: .6rem;
+            color: var(--bs-primary);
+            background: var(--bs-body-bg);
+            box-shadow: 0 .1rem .35rem rgba(20, 35, 60, .08);
+        }
+
+        .ticket-detail-page .ticket-edit-link[hidden] { display: none; }
+
+        .ticket-detail-page .ticket-edit-link::after {
+            position: absolute;
+            z-index: 20;
+            top: calc(100% + .4rem);
+            right: 0;
+            width: max-content;
+            max-width: 13rem;
+            padding: .35rem .55rem;
+            border-radius: .4rem;
+            color: #fff;
+            background: #212529;
+            content: attr(data-tooltip);
+            font-size: .72rem;
+            font-weight: 500;
+            line-height: 1.2;
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(-2px);
+            transition: opacity .12s ease, transform .12s ease;
+        }
+
+        .ticket-detail-page .ticket-edit-link:hover::after,
+        .ticket-detail-page .ticket-edit-link:focus-visible::after {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        .ticket-detail-page .ticket-edit-link:focus-visible {
+            outline: 3px solid rgba(13, 110, 253, .28);
+            outline-offset: 2px;
+        }
+
+        .ticket-detail-page .ticket-edit-link i { margin: 0 !important; }
+
+        @media (prefers-reduced-motion: reduce) {
+            .ticket-detail-page .ticket-edit-link::after { transition: none; }
         }
 
         .ticket-detail-page .response-text {
@@ -662,7 +744,10 @@
                 border-radius: .7rem !important;
             }
 
-            .ticket-detail-page .chat-area .card-header,
+            .ticket-detail-page .chat-area .card-header {
+                padding: .45rem .6rem !important;
+            }
+
             .ticket-detail-page .chat-area .card-body,
             .ticket-detail-page .chat-area .card-footer {
                 padding: .65rem !important;
@@ -745,7 +830,7 @@
                 <div class="card-header" id="ticketChatHeader">
                     <div id="message-container row alert alert-success" style="display: none; color: green;"></div>
                     <div class="ticket-header-subject" id="ticketHeaderSubject"><?=esc($row->subject ?? '')?></div>
-                    <strong>
+                    <div class="ticket-header-meta">
                         <!-- Toggle Button -->
                         <button class="toggle-btn" onclick="toggleLeftPanel()">
                             <i class="fa-solid fa-magnifying-glass"></i>
@@ -766,20 +851,23 @@
                             </small>
 
                             <!-- Close Ticket -->
-                            <a class="btn btn-outline-primary btn-sm" id="ticketEditLink"
+                            <a class="btn btn-outline-primary btn-sm ticket-edit-link" id="ticketEditLink"
+                                <?=((int)($row->created_by ?? 0) !== (int)($user_id ?? 0) || !user_can('edit_tickets')) ? 'hidden' : ''?>
+                                data-tooltip="Update status and assignees"
+                                aria-label="Update status and assignees"
                                 href="<?= ROOT ?>/<?= $admin_route ?>/<?= $plugin_route ?>/edit/<?= $row->id ?>">
-                                <i class="fas fa-pencil-square me-1" aria-hidden="true"></i>Update status / assignees
+                                <i class="fas fa-pencil-square" aria-hidden="true"></i>
                             </a>
                         </span>
-                        <span class="mx-2" style="font-size: 10px;" id="ticketCreatorMeta"><code>From:</code> <img
+                        <span class="mx-2" style="font-size: 10px;" id="ticketCreatorMeta"><i class="fa-solid fa-user" title="From" aria-label="From"></i> <img
                                 class="image-thumbnail" style="width: 20px; height:20px; border-radius:50%;"
                                 src="<?= get_image($row->user_image) ?>">
                             <?= esc(trim(($row->user_first_name ?? '') . ' ' . ($row->user_last_name ?? ''))) ?>
                             <?= tickets_online_indicator_html($row->created_by ?? 0, $onlineUserIds ?? []) ?></span>
-                        <span class="mx-2 small" id="ticketRecipientsMeta"><code>To:</code>
+                        <span class="mx-2 small" id="ticketRecipientsMeta"><i class="fa-solid fa-users" title="To" aria-label="To"></i>
                             <?= esc((string)($row->assigned_names ?? 'Unassigned')) ?></span>
-                        <span class="mx-2 small" id="ticketLastActivityMeta"><code>Last activity:</code> <?=esc($lastActivity)?></span>
-                    </strong>
+                        <span class="mx-2 small" id="ticketLastActivityMeta"><i class="fa-regular fa-clock" title="Last activity" aria-label="Last activity"></i> <?=esc($lastActivity)?></span>
+                    </div>
                 </div>
                 <div class="card-body">
                     <div class="ticket-message-list">
@@ -852,7 +940,7 @@
                 <div class="card-footer">
 
                     <?php if ($status !== strtolower('')): ?>
-                        <form onsubmit="page.submit(event)" method="post" enctype="multipart/form-data" id="ticket-form"
+                        <form method="post" enctype="multipart/form-data" id="ticket-form"
                             data-bo-allow-multi-submit="1">
                             <?= csrf() ?>
                             <input class="d-none" type="text" name="ticket_id" value="<?= $row->id ?>" id="ticketFormTicketId">
@@ -985,6 +1073,8 @@
         var ticketId = parseInt(<?= json_encode($row->id) ?>);
         var adminRoute = <?= json_encode($admin_route) ?>;
         var pluginRoute = <?= json_encode($plugin_route) ?>;
+        var currentUserId = parseInt(<?= json_encode((int)($user_id ?? 0)) ?>, 10) || 0;
+        var canEditTickets = <?= json_encode((bool)user_can('edit_tickets')) ?>;
         var pollMs = 2000;
         var polling = false;
         var ticketLoadSequence = 0;
@@ -1078,7 +1168,7 @@
                 }
                 if (!options.silent) {
                     try {
-                        updateUnseenBadge(data.ticket_id);
+                        refreshCounts();
                     } catch (e) {}
                 }
             } catch (e) {}
@@ -1128,8 +1218,11 @@
                 statusBadge.textContent = ticket.status || 'Unknown';
             }
             const editLink = document.getElementById('ticketEditLink');
-            if (editLink && ticket.id) {
-                editLink.href = `<?= ROOT ?>/${adminRoute}/${pluginRoute}/edit/${ticket.id}`;
+            if (editLink) {
+                editLink.hidden = !canEditTickets || parseInt(ticket.created_by || 0, 10) !== currentUserId;
+                if (ticket.id) {
+                    editLink.href = `<?= ROOT ?>/${adminRoute}/${pluginRoute}/edit/${ticket.id}`;
+                }
             }
             const headerSubject = document.getElementById('ticketHeaderSubject');
             if (headerSubject) headerSubject.textContent = ticket.subject || '';
@@ -1140,19 +1233,20 @@
             }
             const creator = document.getElementById('ticketCreatorMeta');
             if (creator) {
-                creator.innerHTML = '<code>From:</code> ' +
+                creator.innerHTML = '<i class="fa-solid fa-user" title="From" aria-label="From"></i> ' +
                     '<img class="image-thumbnail" style="width: 20px; height:20px; border-radius:50%;" src="' +
                     escapeHtml(ticket.creator_image || '') + '"> ' +
                     escapeHtml(ticket.creator_name || '');
             }
             const recipients = document.getElementById('ticketRecipientsMeta');
             if (recipients) {
-                recipients.innerHTML = '<code>To:</code> ' +
+                recipients.innerHTML = '<i class="fa-solid fa-users" title="To" aria-label="To"></i> ' +
                     escapeHtml(ticket.assigned_names || 'Unassigned');
             }
             const lastActivity = document.getElementById('ticketLastActivityMeta');
             if (lastActivity) {
-                lastActivity.innerHTML = '<code>Last activity:</code> ' + escapeHtml(ticket.last_activity || '');
+                lastActivity.innerHTML = '<i class="fa-regular fa-clock" title="Last activity" aria-label="Last activity"></i> ' +
+                    escapeHtml(ticket.last_activity || '');
             }
             const subject = document.getElementById('ticketSubjectText');
             if (subject) subject.textContent = ticket.subject || '';
@@ -1274,7 +1368,26 @@
                 var ticketRow = document.querySelector(`.ticket-row[data-id='${ticketId}']`);
                 if (ticketRow) {
                     var badge = ticketRow.querySelector('.unseenCount');
-                    if (badge) badge.textContent = String(ticketUnseen);
+                    if (ticketUnseen > 0) {
+                        if (!badge) {
+                            badge = document.createElement('span');
+                            badge.className = 'badge fw-bolder rounded-pill unseenCount';
+                            badge.setAttribute('data-notification-urgency', 'serious');
+                            var ticketLink = ticketRow.querySelector('a');
+                            if (ticketLink) {
+                                var ticketIdLabel = ticketLink.querySelector('strong');
+                                if (ticketIdLabel) ticketIdLabel.after(document.createTextNode(' '), badge);
+                            }
+                            if (window && window.tormorApplyPillStyle) {
+                                try {
+                                    window.tormorApplyPillStyle(badge);
+                                } catch (e) {}
+                            }
+                        }
+                        badge.textContent = String(ticketUnseen);
+                    } else if (badge) {
+                        badge.remove();
+                    }
                 }
 
                 var navTickets = document.querySelector('#navItem_Tickets');
@@ -1301,6 +1414,7 @@
                 }
             } catch (e) {}
         }
+        window.__ticketsRefreshCounts = refreshCounts;
 
         function initSeenObserver() {
             try {
@@ -1444,8 +1558,9 @@
                     window.ticketsMarkNotificationSeen(data.ticket_id, data.id);
                 }
 
-                // Dynamically update unseen responses for the corresponding ticket
-                updateUnseenBadge(data.ticket_id);
+                if (typeof window.__ticketsRefreshCounts === 'function') {
+                    window.__ticketsRefreshCounts();
+                }
 
                 // Clear the input if the sender is the current user
                 if (isMyReply) {
@@ -1552,19 +1667,6 @@
         });
     }
 
-    // Dynamically update the unseen responses badge for a specific ticket
-    function updateUnseenBadge(ticketId) {
-        const ticketRow = document.querySelector(`.ticket-row[data-id='${ticketId}']`);
-        if (ticketRow) {
-            const badge = ticketRow.querySelector('.unseenCount');
-            if (badge) {
-                let unseenCount = parseInt(badge.textContent) || 0;
-                unseenCount++;
-                badge.textContent = unseenCount; // Increment the unseen count
-            }
-        }
-    }
-
     // Attach event listener for closing tickets
     function attachCloseButtonListeners() {
         const closeButtons = document.querySelectorAll('.close-ticket-button');
@@ -1641,10 +1743,10 @@
                 if (xhr.readyState === 4) {
                     page.uploading = false;
                     setTicketSubmitState(form, false);
-                    page.handleResult(xhr.responseText, form, xhr.status, xhr.getResponseHeader(
+                    const handled = page.handleResult(xhr.responseText, form, xhr.status, xhr.getResponseHeader(
                         'Content-Type'));
 
-                    if (xhr.status === 200) {
+                    if (handled) {
                         // Reset image-related elements after a successful submission
                         if (page.imageAdded) {
                             const imageInput = form.querySelector(".image-response");
@@ -1657,14 +1759,6 @@
 
                             page.imageAdded = false; // Reset the flag
                         }
-                    } else {
-                        if (replyFeedback) {
-                            replyFeedback.classList.add('text-danger');
-                            replyFeedback.textContent = 'The reply could not be sent. Please try again.';
-                        }
-                        ticketSwal('Unable to Send Response',
-                            'The response could not be submitted. Please try again.', 'error');
-                        console.error("XHR error:", xhr.statusText);
                     }
                 }
             });
@@ -1711,8 +1805,9 @@
         },
 
         handleResult: function(result, form, status, contentType) {
+            let obj;
             try {
-                let obj = parseTicketJsonResponse(result);
+                obj = parseTicketJsonResponse(result);
 
                 if (typeof obj === 'object' && obj.success) {
                     const data = obj.data;
@@ -1724,8 +1819,9 @@
                         replyFeedback.textContent = 'Reply sent.';
                     }
                     const lastActivity = document.getElementById('ticketLastActivityMeta');
-                    if (lastActivity && data.date_created) {
-                        lastActivity.innerHTML = '<code>Last activity:</code> ' + escapeHtml(data.date_created);
+                    if (lastActivity && data && data.date_created) {
+                        lastActivity.innerHTML = '<i class="fa-regular fa-clock" title="Last activity" aria-label="Last activity"></i> ' +
+                            escapeTicketHtml(data.date_created);
                     }
 
                     // Display the message instantly for the sender
@@ -1785,6 +1881,20 @@
                 }
             } catch (error) {
                 const replyFeedback = document.getElementById('ticketReplyFeedback');
+                if (obj && obj.success) {
+                    if (replyFeedback) {
+                        replyFeedback.classList.remove('text-danger');
+                        replyFeedback.classList.add('text-success');
+                        replyFeedback.textContent = 'Reply sent. Refresh the ticket if it does not appear yet.';
+                    }
+                    page.clearResponseForm(form);
+                    console.error('Ticket reply was saved but the chat could not be refreshed:', {
+                        error: error,
+                        status: status,
+                        response: obj
+                    });
+                    return true;
+                }
                 if (replyFeedback) {
                     replyFeedback.classList.remove('text-success');
                     replyFeedback.classList.add('text-danger');
@@ -1797,7 +1907,9 @@
                     contentType: contentType,
                     response: result
                 });
+                return false;
             }
+            return Boolean(obj && obj.success);
         },
 
         validate: function(file) {
@@ -1809,13 +1921,13 @@
         }
     };
 
+    const ticketReplyForm = document.getElementById('ticket-form');
+    if (ticketReplyForm) {
+        ticketReplyForm.addEventListener('submit', page.submit);
+    }
+
     // Attach the submit event listener when the page loads
     window.addEventListener('load', function() {
-        const form = document.querySelector('form');
-        if (form) {
-            form.addEventListener('submit', page.submit);
-        }
-
         const leftPanel = document.querySelector('.search-tickets');
         const chatArea = document.querySelector('.chat-area');
         if (leftPanel && chatArea && window.innerWidth <= 900) {
@@ -1901,7 +2013,7 @@
                                         <td class='wrap ticket-row ${isActive ? 'active' : ''}' data-id="${ticket.id}">
                                             <a class='dropdown-item' href='<?= ROOT ?>/<?= $admin_route ?>/<?= $plugin_route ?>/view/${ticket.id}'>
                                                 <i class='fa fa-ticket fw-bolder'></i> <strong>${ticket.id} </strong>
-                                                <span class='badge fw-bolder rounded-pill unseenCount' data-notification-urgency="serious" style='font-weight: bolder;'>${ticket.unseen_responses}</span><br>
+                                                ${parseInt(ticket.unseen_responses || 0, 10) > 0 ? `<span class='badge fw-bolder rounded-pill unseenCount' data-notification-urgency="serious" style='font-weight: bolder;'>${parseInt(ticket.unseen_responses, 10)}</span>` : ''}<br>
                                                 <span><img src='${ticket.user_image}' style='width: 20px; height:20px; border-radius: 50px;'></span>             
                                                 <span class='badge text-muted'>${ticket.user_full_name_short}</span>
                                             </a>

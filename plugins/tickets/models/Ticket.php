@@ -67,6 +67,12 @@ class Ticket extends Model
  			$this->errors['description'] = 'Description is required';
  		}
 
+		$allowedStatuses = ['Open', 'In Progress', 'Closed'];
+		if(empty($data['status']) || !in_array($data['status'], $allowedStatuses, true))
+		{
+			$this->errors['status'] = 'Select a valid ticket status';
+		}
+
 		return empty($this->errors);
 	}
 }

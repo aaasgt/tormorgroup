@@ -22,8 +22,66 @@ if(!empty($row))
 
 	$postdata = $req->post();
 	$ticket = new \Tickets\Ticket;
+	$session = get_session();
+	$userId = (int)($session->id ?? 0);
+	$eligibleRecipientIds = array_map(
+		static fn($user) => (int)($user->id ?? 0),
+		tickets_users_with_cashdrawer_today($userId)
+	);
+	$currentRecipientIds = [];
+	$recipientIds = [];
+	$invalidRecipient = false;
+	$recipientLookupFailed = false;
+	try {
+		$db = new \Core\Database;
+		$currentRecipients = $db->query(
+			"SELECT user_id FROM ticket_recipients WHERE ticket_id = :ticket_id",
+			['ticket_id' => (int)$row->id]
+		) ?: [];
+		if ($db->has_error) {
+			throw new \RuntimeException('Unable to verify current ticket recipients.');
+		}
+		$currentRecipientIds = array_map(
+			static fn($recipient) => (int)($recipient->user_id ?? 0),
+			$currentRecipients
+		);
+	} catch (\Throwable $e) {
+		error_log('[Tickets] Unable to verify ticket recipients before update: ' . $e->getMessage());
+		$recipientLookupFailed = true;
+	}
 
-	if($csrf && $files_ok && $ticket->validate_update($postdata))
+	$rawRecipientIds = $postdata['assigned'] ?? [];
+	$rawRecipientIds = is_array($rawRecipientIds) ? $rawRecipientIds : [$rawRecipientIds];
+	foreach ($rawRecipientIds as $rawRecipientId) {
+		if (is_string($rawRecipientId) && trim($rawRecipientId) === '') {
+			continue;
+		}
+		if (!is_scalar($rawRecipientId) || !ctype_digit((string)$rawRecipientId) || (int)$rawRecipientId <= 0) {
+			$invalidRecipient = true;
+			continue;
+		}
+		$recipientId = (int)$rawRecipientId;
+		if (!in_array($recipientId, $eligibleRecipientIds, true)
+			&& !in_array($recipientId, $currentRecipientIds, true)) {
+			$invalidRecipient = true;
+			continue;
+		}
+		$recipientIds[] = $recipientId;
+	}
+	$recipientIds = array_values(array_unique($recipientIds));
+	$currentPrimaryAssignee = (int)($row->assigned ?? 0);
+	$primaryAssignee = in_array($currentPrimaryAssignee, $recipientIds, true)
+		? $currentPrimaryAssignee
+		: (int)($recipientIds[0] ?? 0);
+	$postdata['assigned'] = (string)$primaryAssignee;
+	$ticket->validate_update($postdata);
+	if ($recipientLookupFailed) {
+		$ticket->errors['assigned'] = 'Unable to verify current assignees. Please try again.';
+	} elseif ($invalidRecipient) {
+		$ticket->errors['assigned'] = 'Select eligible users or keep current ticket assignees.';
+	}
+
+	if($csrf && $files_ok && empty($ticket->errors))
 	{
 		if(user_can('edit_tickets'))
 		{
@@ -53,10 +111,7 @@ if(!empty($row))
 				if ($ticket->has_error) {
 					throw new \RuntimeException('Unable to update ticket details.');
 				}
-				if (array_key_exists('assigned', $postdata) && (string)$postdata['assigned'] !== (string)($row->assigned ?? '')) {
-					$recipientIds = (int)$postdata['assigned'] > 0 ? [(int)$postdata['assigned']] : [];
-					tickets_sync_ticket_recipients((int)$row->id, $recipientIds, $db);
-				}
+				tickets_sync_ticket_recipients((int)$row->id, $recipientIds, $db);
 				if (!$db->commit()) {
 					throw new \RuntimeException('Unable to save ticket recipients.');
 				}

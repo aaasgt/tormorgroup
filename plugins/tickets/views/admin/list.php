@@ -10,17 +10,12 @@
 ?>
 <?php if(user_can('view_tickets')):?>
 	<?php
-		$metrics = $metrics ?? [
-			'total_count' => 0,
-			'unseen_total' => 0,
-			'status_counts' => [],
-		];
+		$totalCount = (int)($totalCount ?? 0);
 		$isAjax = $isAjax ?? false;
 		$perPage = $perPage ?? 10;
 		$statusVal = strtolower(trim((string)old_value('status','all','get')));
 		$activeView = strtolower(trim((string)($quickView ?? old_value('view', 'all', 'get'))));
 		$viewCounts = $viewCounts ?? [];
-		$onlineCount = count($onlineUserRows ?? []);
 		$hasTicketFilters = !empty(old_value('find','','get'))
 			|| ($statusVal !== '' && $statusVal !== 'all')
 			|| ($activeView !== '' && $activeView !== 'all')
@@ -43,14 +38,6 @@
         margin:0; font-size:clamp(1.25rem,2.5vw,1.7rem); font-weight:750; letter-spacing:-.035em;
     }
     .tickets-page-heading p { margin:.2rem 0 0; color:var(--bs-secondary-color); }
-    .tickets-page .tickets-metric {
-        height:100%; border:1px solid var(--bs-border-color)!important;
-        border-radius:.9rem; background:var(--bs-body-bg); box-shadow:0 .4rem 1.2rem rgba(20,35,60,.055);
-        transition:transform .18s ease,box-shadow .18s ease;
-    }
-    .tickets-page .tickets-metric:hover { transform:translateY(-2px); box-shadow:0 .7rem 1.5rem rgba(20,35,60,.1); }
-    .tickets-page .tickets-metric .card-body { padding:1rem 1.1rem!important; }
-    .tickets-page .tickets-metric .fs-5 { margin-top:.2rem; font-size:1.45rem!important; letter-spacing:-.03em; }
     .tickets-page .reversal-toolbar {
         padding:1rem; border:1px solid var(--bs-border-color); border-radius:.9rem;
         background:var(--bs-tertiary-bg); box-shadow:0 .3rem 1rem rgba(20,35,60,.04);
@@ -160,64 +147,6 @@
 		</a>
 		<?php endif?>
 	</div>
-	<div class="row g-2 mb-3 ticket-metrics">
-		<div class="col-6 col-lg-4">
-			<div class="card shadow-sm border-0 tickets-metric">
-				<div class="card-body py-2">
-					<div class="d-flex align-items-center justify-content-between">
-						<div class="text-muted small">Total tickets</div>
-						<i class="fa-solid fa-ticket text-muted"></i>
-					</div>
-					<div class="fs-5 fw-bold"><?= (int)($metrics['total_count'] ?? 0) ?></div>
-				</div>
-			</div>
-		</div>
-		<div class="col-6 col-lg-4">
-			<div class="card shadow-sm border-0 tickets-metric">
-				<div class="card-body py-2">
-					<div class="d-flex align-items-center justify-content-between">
-						<div class="text-muted small">Users online</div>
-						<i class="fa-solid fa-circle text-success"></i>
-					</div>
-					<div class="fs-5 fw-bold"><?= (int)$onlineCount ?></div>
-				</div>
-			</div>
-		</div>
-		<div class="col-6 col-lg-4">
-			<div class="card shadow-sm border-0 tickets-metric">
-				<div class="card-body py-2">
-					<div class="d-flex align-items-center justify-content-between">
-						<div class="text-muted small">Open</div>
-						<i class="fa-regular fa-folder-open text-muted"></i>
-					</div>
-					<div class="fs-5 fw-bold"><?= (int)($metrics['status_counts']['open'] ?? 0) ?></div>
-				</div>
-			</div>
-		</div>
-		<div class="col-6 col-lg-4">
-			<div class="card shadow-sm border-0 tickets-metric">
-				<div class="card-body py-2">
-					<div class="d-flex align-items-center justify-content-between">
-						<div class="text-muted small">In progress</div>
-						<i class="fa-solid fa-spinner text-muted"></i>
-					</div>
-					<div class="fs-5 fw-bold"><?= (int)($metrics['status_counts']['in progress'] ?? 0) ?></div>
-				</div>
-			</div>
-		</div>
-		<div class="col-6 col-lg-4">
-			<div class="card shadow-sm border-0 tickets-metric">
-				<div class="card-body py-2">
-					<div class="d-flex align-items-center justify-content-between">
-						<div class="text-muted small">Unseen responses</div>
-						<i class="fa-regular fa-envelope text-muted"></i>
-					</div>
-					<div class="fs-5 fw-bold"><?= (int)($metrics['unseen_total'] ?? 0) ?></div>
-				</div>
-			</div>
-		</div>
-	</div>
-
 	<nav class="tickets-quick-views" aria-label="Ticket filters">
 		<?php
 			$quickViews = [
@@ -454,7 +383,7 @@
 	<div id="tickets-pager"
 		data-page="<?=$pager->page_number?>"
 		data-per-page="<?=$perPage?>"
-		data-total="<?= (int)($metrics['total_count'] ?? 0) ?>"
+		data-total="<?=$totalCount?>"
 		data-extras="2"
 	></div>
 </div>
@@ -547,17 +476,14 @@
 					const root = tmp.querySelector('#tickets-ajax-root');
 					if (root) {
 						const currentToolbar = document.querySelector('.reversal-toolbar');
-						const currentMetrics = document.querySelector('.ticket-metrics');
 						const currentQuickViews = document.querySelector('.tickets-quick-views');
 						const currentTable = document.getElementById('tickets-table-container');
 						const currentPager = document.getElementById('tickets-pager');
 						const newToolbar = root.querySelector('.reversal-toolbar');
-						const newMetrics = root.querySelector('.ticket-metrics');
 						const newQuickViews = root.querySelector('.tickets-quick-views');
 						const newTable = root.querySelector('#tickets-table-container');
 						const newPager = root.querySelector('#tickets-pager');
 						if (currentToolbar && newToolbar) currentToolbar.replaceWith(newToolbar);
-						if (currentMetrics && newMetrics) currentMetrics.replaceWith(newMetrics);
 						if (currentQuickViews && newQuickViews) currentQuickViews.replaceWith(newQuickViews);
 						if (currentTable && newTable) currentTable.replaceWith(newTable);
 						if (currentPager && newPager) currentPager.replaceWith(newPager);

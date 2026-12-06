@@ -786,6 +786,43 @@ add_action('basic-admin_main_content',function(){
 	
 		$ticket::$query_id = 'get-user';
 		$users = tickets_users_with_cashdrawer_today((int)$user_id);
+		$eligibleTicketUserIds = array_map(
+			static fn($eligibleUser) => (int)($eligibleUser->id ?? 0),
+			$users
+		);
+		$ticketRecipientIds = [];
+		if (URL(2) == 'edit' && !empty($id)) {
+			try {
+				$recipientDb = new \Core\Database;
+				$recipientRows = $recipientDb->query(
+					"SELECT user_id FROM ticket_recipients WHERE ticket_id = :ticket_id ORDER BY user_id ASC",
+					['ticket_id' => (int)$id]
+				) ?: [];
+				$ticketRecipientIds = array_values(array_unique(array_filter(
+					array_map(static fn($recipient) => (int)($recipient->user_id ?? 0), $recipientRows),
+					static fn($recipientId) => $recipientId > 0
+				)));
+				$missingRecipientIds = array_values(array_diff(
+					$ticketRecipientIds,
+					$eligibleTicketUserIds
+				));
+				if (!empty($missingRecipientIds)) {
+					$missingIdsSql = implode(',', array_map('intval', $missingRecipientIds));
+					$existingRecipients = $recipientDb->query(
+						"SELECT * FROM users WHERE id IN ($missingIdsSql) ORDER BY first_name ASC, last_name ASC"
+					) ?: [];
+					$users = array_merge($users, $existingRecipients);
+					usort($users, static function($left, $right) {
+						return strcasecmp(
+							trim((string)($left->first_name ?? '') . ' ' . (string)($left->last_name ?? '')),
+							trim((string)($right->first_name ?? '') . ' ' . (string)($right->last_name ?? ''))
+						);
+					});
+				}
+			} catch (\Throwable $e) {
+				error_log('[Tickets] Unable to load current ticket recipients for editing: ' . $e->getMessage());
+			}
+		}
 
 		$subjectOptions = [];
 		try{
@@ -1065,57 +1102,20 @@ add_action('basic-admin_main_content',function(){
 				$extraWhere .= ($extraWhere === '' ? ' WHERE ' : ' AND ') . $quickViewSql;
 			}
 
-			$metrics = [
-				'total_count' => 0,
-				'unseen_total' => 0,
-				'status_counts' => [],
-			];
-
+			$totalCount = 0;
 			try {
 				$ticket::$query_id = 'tickets-metrics';
-				$metricsQuery = "
-					SELECT LOWER(COALESCE(m.status,'')) AS status_key, COUNT(*) AS cnt
+				$totalCountQuery = "
+					SELECT COUNT(DISTINCT m.id) AS total_count
 					FROM tickets AS m
 					LEFT JOIN users AS u ON m.created_by = u.id
 					LEFT JOIN users AS u_assigned ON m.assigned = u_assigned.id
 					$permissionWhere
 					$extraWhere
-					GROUP BY status_key
 				";
-				$metricsRows = $ticket->query($metricsQuery, $params) ?: [];
+				$totalCountRows = $ticket->query($totalCountQuery, $params) ?: [];
 				$ticket::$query_id = 'get-user';
-				foreach ($metricsRows as $mrow) {
-					$key = (string)($mrow->status_key ?? '');
-					$cnt = (int)($mrow->cnt ?? 0);
-					$metrics['status_counts'][$key] = $cnt;
-					$metrics['total_count'] += $cnt;
-				}
-			} catch (\Throwable $e) {
-				$ticket::$query_id = 'get-user';
-			}
-
-			try {
-				$ticket::$query_id = 'tickets-metrics';
-				$unseenQuery = "
-					SELECT SUM(t.unseen_responses) AS unseen_total
-					FROM (
-						SELECT
-							m.id,
-							SUM(CASE WHEN responses.seen = 0 THEN 1 ELSE 0 END) AS unseen_responses
-						FROM tickets AS m
-						LEFT JOIN ticket_responses AS responses ON m.id = responses.ticket_id
-						LEFT JOIN users AS u ON m.created_by = u.id
-						LEFT JOIN users AS u_assigned ON m.assigned = u_assigned.id
-						$permissionWhere
-						$extraWhere
-						GROUP BY m.id
-					) AS t
-				";
-				$unseenRows = $ticket->query($unseenQuery, $params) ?: [];
-				$ticket::$query_id = 'get-user';
-				if (!empty($unseenRows)) {
-					$metrics['unseen_total'] = (int)($unseenRows[0]->unseen_total ?? 0);
-				}
+				$totalCount = (int)($totalCountRows[0]->total_count ?? 0);
 			} catch (\Throwable $e) {
 				$ticket::$query_id = 'get-user';
 			}
@@ -1135,7 +1135,7 @@ add_action('basic-admin_main_content',function(){
 					ticket_recipient_summary.assigned_user_ids,
 					ticket_recipient_summary.assigned_names,
 					COUNT(responses.id) AS total_responses,
-					SUM(CASE WHEN responses.seen = 0 THEN 1 ELSE 0 END) AS unseen_responses,
+					SUM(CASE WHEN responses.seen = 0 AND responses.created_by <> {$currentUserId} THEN 1 ELSE 0 END) AS unseen_responses,
 					MAX(responses.date_created) AS last_response_date
 				FROM tickets AS m
 				LEFT JOIN users AS u ON m.created_by = u.id

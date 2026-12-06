@@ -119,6 +119,36 @@
 			outline: 3px solid rgba(13, 110, 253, .28);
 			outline-offset: 2px;
 		}
+		.ticket-subject-picker {
+			display: grid;
+			gap: .75rem;
+			padding: 1rem;
+			border: 1px solid var(--bs-border-color);
+			border-radius: .85rem;
+			background: var(--bs-tertiary-bg);
+		}
+		.ticket-subject-toolbar {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: .5rem .75rem;
+		}
+		.ticket-subject-search {
+			min-height: 2.65rem;
+			border-color: var(--bs-border-color);
+			border-radius: .65rem !important;
+			background: var(--bs-body-bg);
+		}
+		.ticket-subject-search-count {
+			flex: 0 0 auto;
+			color: var(--bs-secondary-color);
+			font-size: .78rem;
+		}
+		.ticket-subject-selected {
+			min-height: 1.2rem;
+			color: var(--bs-secondary-color);
+			font-size: .8rem;
+		}
 		.ticket-recipient-picker {
 			padding: 1rem;
 			border: 1px solid var(--bs-border-color);
@@ -280,18 +310,37 @@
 			<div class="mb-4">
 				<div class="form-label">Subject</div>
 				<p class="ticket-create-section-help">Choose the category that best fits your request.</p>
-				<div class="ticket-choice-group" role="radiogroup" aria-label="Ticket subject">
-				  <?php $subjectOptions = $subjectOptions ?? []; $oldSubject = old_value('subject'); ?>
-				  <?php if(!empty($subjectOptions)):?>
-					<?php foreach($subjectOptions as $opt): $opt = (string)$opt; $isSelected = $oldSubject === $opt;?>
-						<label class="ticket-choice">
-							<input class="ticket-choice-input" type="radio" name="subject" value="<?=esc($opt)?>" <?=$isSelected?'checked':''?>>
-							<span class="ticket-choice-badge"><i class="fa-solid fa-tag" aria-hidden="true"></i><?=esc($opt)?></span>
-						</label>
-				  	<?php endforeach;?>
-				  <?php else: ?>
-					<div class="text-warning small">No ticket subjects are currently available.</div>
-				  <?php endif;?>
+				<?php $subjectOptions = $subjectOptions ?? []; $oldSubject = old_value('subject'); ?>
+				<div class="ticket-subject-picker">
+					<?php if(!empty($subjectOptions)):?>
+						<div class="ticket-subject-toolbar">
+							<div class="input-group">
+								<span class="input-group-text bg-body"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></span>
+								<input type="search" class="form-control ticket-subject-search" id="ticketSubjectSearch"
+									placeholder="Search categories (e.g. Cash pickup)" aria-label="Search ticket subjects"
+									aria-controls="ticketSubjectChoices" autocomplete="off">
+								<button class="btn btn-outline-secondary" type="button" id="ticketSubjectSearchClear"
+									aria-label="Clear subject search" title="Clear search" hidden>
+									<i class="fa-solid fa-xmark" aria-hidden="true"></i>
+								</button>
+							</div>
+							<span class="ticket-subject-search-count" id="ticketSubjectSearchCount" role="status" aria-live="polite"></span>
+						</div>
+						<div class="ticket-subject-selected" id="ticketSelectedSubject" aria-live="polite">No category selected</div>
+						<div class="ticket-choice-group" id="ticketSubjectChoices" role="radiogroup" aria-label="Ticket subject">
+							<?php foreach($subjectOptions as $opt): $opt = (string)$opt; $isSelected = $oldSubject === $opt;?>
+								<label class="ticket-choice ticket-subject-choice" data-subject-name="<?=esc(strtolower($opt))?>">
+									<input class="ticket-choice-input" type="radio" name="subject" value="<?=esc($opt)?>" <?=$isSelected?'checked':''?>>
+									<span class="ticket-choice-badge"><i class="fa-solid fa-tag" aria-hidden="true"></i><?=esc($opt)?></span>
+								</label>
+							<?php endforeach;?>
+						</div>
+						<div class="alert alert-light border small mb-0 d-none" id="ticketSubjectNoResults" role="status">
+							No matching categories. Try a different search.
+						</div>
+					<?php else: ?>
+						<div class="text-warning small">No ticket subjects are currently available.</div>
+					<?php endif;?>
 				</div>
 				<?php if(!empty($errors['subject'])): ?>
 				  <small class="text-danger"><?=esc((string)$errors['subject'])?></small>
@@ -554,6 +603,45 @@
 		const initTicketRecipientPicker = function(){
 			const form = document.querySelector('.ticket-create-form');
 			if(!form) return;
+			const subjectSearch = document.getElementById('ticketSubjectSearch');
+			const subjectChoices = Array.from(form.querySelectorAll('.ticket-subject-choice'));
+			const subjectCount = document.getElementById('ticketSubjectSearchCount');
+			const subjectEmpty = document.getElementById('ticketSubjectNoResults');
+			const clearSubjectSearch = document.getElementById('ticketSubjectSearchClear');
+			const selectedSubject = document.getElementById('ticketSelectedSubject');
+			const updateSubjectPicker = function(){
+				const term = subjectSearch ? subjectSearch.value.trim().toLowerCase() : '';
+				let visibleCount = 0;
+				subjectChoices.forEach(choice => {
+					const matches = term === '' || String(choice.dataset.subjectName || '').includes(term);
+					choice.classList.toggle('d-none', !matches);
+					if(matches) visibleCount++;
+				});
+				if(subjectCount) {
+					subjectCount.textContent = visibleCount + (visibleCount === 1 ? ' category' : ' categories');
+				}
+				if(subjectEmpty) subjectEmpty.classList.toggle('d-none', visibleCount > 0);
+				if(clearSubjectSearch && subjectSearch) clearSubjectSearch.hidden = subjectSearch.value.trim() === '';
+				if(selectedSubject) {
+					const selectedInput = form.querySelector('input[name="subject"]:checked');
+					selectedSubject.textContent = selectedInput
+						? 'Selected category: ' + selectedInput.value
+						: 'No category selected';
+				}
+			};
+			if(subjectSearch) subjectSearch.addEventListener('input', updateSubjectPicker);
+			if(clearSubjectSearch && subjectSearch) {
+				clearSubjectSearch.addEventListener('click', function(){
+					subjectSearch.value = '';
+					updateSubjectPicker();
+					subjectSearch.focus();
+				});
+			}
+			form.querySelectorAll('input[name="subject"]').forEach(input => {
+				input.addEventListener('change', updateSubjectPicker);
+			});
+			updateSubjectPicker();
+
 			const countLabel = document.getElementById('ticketRecipientCount');
 			const selectedRecipients = document.getElementById('ticketSelectedRecipients');
 			const recipientInputs = Array.from(form.querySelectorAll('.ticket-recipient-input'));
