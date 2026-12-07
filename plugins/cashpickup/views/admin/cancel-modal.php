@@ -6,6 +6,13 @@
 	.cashpickup-cancel-modal .form-control{border-color:#cbd5e1;border-radius:.75rem}
 	.cashpickup-cancel-modal .form-control:focus{border-color:#fb7185;box-shadow:0 0 0 .22rem rgba(244,63,94,.12)}
 	.cashpickup-cancel-modal .cancel-notice{border:1px solid #fed7aa;border-radius:.75rem;background:#fff7ed;color:#9a3412}
+	[data-bs-theme="dark"] .cashpickup-cancel-modal .modal-header{background:linear-gradient(125deg,#3b1720,#1f2937 68%);color:#f8fafc}
+	[data-bs-theme="dark"] .cashpickup-cancel-modal .modal-header .modal-title{color:#f8fafc}
+	[data-bs-theme="dark"] .cashpickup-cancel-modal .modal-header .text-secondary{color:#cbd5e1!important}
+	[data-bs-theme="dark"] .cashpickup-cancel-modal .modal-header .btn-close{filter:invert(1) grayscale(100%)}
+	[data-bs-theme="dark"] .cashpickup-cancel-modal .cancel-notice{border-color:#854d0e;background:#422006;color:#fde68a}
+	[data-bs-theme="dark"] .cashpickup-cancel-modal .btn-light{border-color:#475569;background:#334155;color:#f8fafc}
+	[data-bs-theme="dark"] .cashpickup-cancel-modal .btn-light:hover{border-color:#64748b;background:#475569;color:#fff}
 </style>
 <div class="modal fade cashpickup-cancel-modal" id="cashpickupCancelModal" tabindex="-1" aria-labelledby="cashpickupCancelTitle" aria-hidden="true">
 	<div class="modal-dialog modal-dialog-centered">
