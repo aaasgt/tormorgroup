@@ -243,8 +243,43 @@ else:
 	$attentionAssignmentUsedSql = $assignmentUsedAmountSql('ca_attention');
 	$workerAssignmentUsedSql = $assignmentUsedAmountSql('ca_assigned_attention');
 	$pendingAssignmentUsedSql = $assignmentUsedAmountSql('ca_pending');
-	$pendingTransactionTaskSql = static function(string $alias): string {
+	$activeCreditPayoutStateSql = static function(string $alias): string {
+		return "NOT EXISTS (
+			SELECT 1
+			FROM cashpickups terminal_credit_payout
+			WHERE terminal_credit_payout.receive_id = {$alias}.id
+			AND (terminal_credit_payout.deleted IS NULL OR terminal_credit_payout.deleted = 0)
+			AND LOWER(TRIM(COALESCE(terminal_credit_payout.transaction_side,''))) = 'pay'
+			AND (
+				LOWER(TRIM(COALESCE(terminal_credit_payout.approval_status,''))) IN ('cancelled','canceled','denied','rejected')
+				OR LOWER(TRIM(COALESCE(terminal_credit_payout.transaction_status,''))) IN ('cancelled','canceled','denied','rejected')
+			)
+			AND NOT EXISTS (
+				SELECT 1
+				FROM cashpickups later_credit_payout
+				WHERE later_credit_payout.receive_id = {$alias}.id
+				AND (later_credit_payout.deleted IS NULL OR later_credit_payout.deleted = 0)
+				AND LOWER(TRIM(COALESCE(later_credit_payout.transaction_side,''))) = 'pay'
+				AND LOWER(TRIM(COALESCE(later_credit_payout.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				AND LOWER(TRIM(COALESCE(later_credit_payout.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				AND (
+					later_credit_payout.date_created > terminal_credit_payout.date_created
+					OR (later_credit_payout.date_created = terminal_credit_payout.date_created
+						AND later_credit_payout.id > terminal_credit_payout.id)
+				)
+			)
+		)";
+	};
+	$pendingTransactionTaskSql = static function(string $alias) use ($activeCreditPayoutStateSql): string {
 		return "(
+			LOWER(TRIM(COALESCE({$alias}.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+			AND LOWER(TRIM(COALESCE({$alias}.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+			AND (
+				LOWER(TRIM(COALESCE({$alias}.transaction_side,''))) <> 'receive'
+				OR LOWER(TRIM(COALESCE({$alias}.credit_mode,''))) <> 'credit'
+				OR {$activeCreditPayoutStateSql($alias)}
+			)
+			AND (
 			(
 				LOWER(TRIM(COALESCE({$alias}.approval_status,''))) IN ('pending','draft')
 				AND (
@@ -261,6 +296,7 @@ else:
 				AND LOWER(TRIM(COALESCE({$alias}.credit_mode,''))) = 'credit'
 				AND LOWER(TRIM(COALESCE({$alias}.transaction_status,''))) = 'pending payout'
 				AND LOWER(TRIM(COALESCE({$alias}.approval_status,''))) IN ('', 'acknowledged', 'approved')
+			)
 			)
 		)";
 	};

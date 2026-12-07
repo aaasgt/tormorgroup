@@ -172,6 +172,33 @@ add_filter('basic-admin_before_admin_links',function($links){
 				$params['uid_pending_customer_approver'] = $user_id;
 			}
 		}
+		$activeCreditPayoutStateSql = static function(string $alias): string {
+			return "NOT EXISTS (
+				SELECT 1
+				FROM cashpickups terminal_credit_payout
+				WHERE terminal_credit_payout.receive_id = {$alias}.id
+				AND (terminal_credit_payout.deleted IS NULL OR terminal_credit_payout.deleted = 0)
+				AND LOWER(TRIM(COALESCE(terminal_credit_payout.transaction_side,''))) = 'pay'
+				AND (
+					LOWER(TRIM(COALESCE(terminal_credit_payout.approval_status,''))) IN ('cancelled','canceled','denied','rejected')
+					OR LOWER(TRIM(COALESCE(terminal_credit_payout.transaction_status,''))) IN ('cancelled','canceled','denied','rejected')
+				)
+				AND NOT EXISTS (
+					SELECT 1
+					FROM cashpickups later_credit_payout
+					WHERE later_credit_payout.receive_id = {$alias}.id
+					AND (later_credit_payout.deleted IS NULL OR later_credit_payout.deleted = 0)
+					AND LOWER(TRIM(COALESCE(later_credit_payout.transaction_side,''))) = 'pay'
+					AND LOWER(TRIM(COALESCE(later_credit_payout.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+					AND LOWER(TRIM(COALESCE(later_credit_payout.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+					AND (
+						later_credit_payout.date_created > terminal_credit_payout.date_created
+						OR (later_credit_payout.date_created = terminal_credit_payout.date_created
+							AND later_credit_payout.id > terminal_credit_payout.id)
+					)
+				)
+			)";
+		};
 		$pendingReceiveReviewCondition = "LOWER(COALESCE(NULLIF(TRIM(r.approval_status),''),'pending')) IN ('pending','draft')
 			OR LOWER(TRIM(COALESCE(r.transaction_status,''))) LIKE 'pending%'";
 		$pendingPartAssigneeCondition = '';
@@ -231,6 +258,8 @@ add_filter('basic-admin_before_admin_links',function($links){
 				AND LOWER(transaction_side) = 'pay'
 				AND LOWER(approval_status) = 'pending'
 				AND transaction_status = 'Approved'
+				AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 				AND confirmed_by IS NOT NULL AND confirmed_by != ''
 				AND COALESCE(amount_paid_out,0) > 0
 				{$pendingPartAssigneeCondition}
@@ -262,6 +291,8 @@ add_filter('basic-admin_before_admin_links',function($links){
 				 WHERE (deleted IS NULL OR deleted = 0)
 				 AND LOWER(TRIM(COALESCE(transaction_side,''))) = 'pay'
 				 AND LOWER(TRIM(COALESCE(approval_status,''))) IN ('pending','draft')
+				 AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+				 AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 				 AND (receive_id IS NULL OR receive_id = 0)
 				 AND (approval_assigned_to = :management_review_user
 					OR COALESCE(approval_assigned_to,0) <= 0)
@@ -308,12 +339,16 @@ add_filter('basic-admin_before_admin_links',function($links){
 							OR LOWER(approval_status) IN ('approved','pending')
 						)
 						AND transaction_status = 'Approved'
+						AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+						AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 						AND confirmed_by IS NOT NULL AND confirmed_by != ''
 						AND COALESCE(amount_paid_out,0) > 0
 						GROUP BY receive_id
 					) p ON p.receive_id = r.id
 					WHERE r.deleted = 0
 					AND LOWER(r.transaction_side) = 'receive'
+					AND LOWER(TRIM(COALESCE(r.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+					AND LOWER(TRIM(COALESCE(r.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 					AND (
 						(
 							LOWER(COALESCE(r.approval_status,'pending')) = 'approved'
@@ -327,6 +362,8 @@ add_filter('basic-admin_before_admin_links',function($links){
 								AND LOWER(COALESCE(pending_pay.approval_status,'pending')) IN ('pending','draft')
 								AND LOWER(COALESCE(pending_pay.transaction_status,'')) NOT LIKE 'cancel%'
 								AND LOWER(COALESCE(pending_pay.approval_status,'')) NOT LIKE 'cancel%'
+								AND LOWER(TRIM(COALESCE(pending_pay.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+								AND LOWER(TRIM(COALESCE(pending_pay.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 								AND (
 									pending_pay.created_by = :pending_uid_created
 									OR pending_pay.assigned_user_id = :pending_uid_assigned
@@ -337,6 +374,9 @@ add_filter('basic-admin_before_admin_links',function($links){
 							LOWER(TRIM(COALESCE(r.credit_mode,''))) = 'credit'
 							AND r.assigned_user_id = :credit_assigned_uid
 							AND LOWER(COALESCE(r.approval_status,'')) NOT IN ('denied','reversed')
+							AND LOWER(TRIM(COALESCE(r.approval_status,''))) NOT IN ('cancelled','canceled','rejected')
+							AND LOWER(TRIM(COALESCE(r.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+							AND {$activeCreditPayoutStateSql('r')}
 							AND GREATEST(0, COALESCE(r.amount_involved,0) - COALESCE(p.paid_gross,0)) > 0.00001
 						)
 					)
@@ -455,8 +495,8 @@ add_filter('basic-admin_before_admin_links',function($links){
 						)
 					)
 					AND (
-						LOWER(TRIM(COALESCE(cancelled_customer_payout.approval_status,''))) IN ('cancelled','canceled')
-						OR LOWER(TRIM(COALESCE(cancelled_customer_payout.transaction_status,''))) IN ('cancelled','canceled')
+						LOWER(TRIM(COALESCE(cancelled_customer_payout.approval_status,''))) IN ('cancelled','canceled','denied','rejected')
+						OR LOWER(TRIM(COALESCE(cancelled_customer_payout.transaction_status,''))) IN ('cancelled','canceled','denied','rejected')
 					)
 				 )
 				 AND NOT EXISTS (
@@ -466,6 +506,8 @@ add_filter('basic-admin_before_admin_links',function($links){
 					AND pending_customer_payout.customer_id = c.id
 					AND LOWER(TRIM(COALESCE(pending_customer_payout.transaction_side,''))) = 'pay'
 					AND pending_customer_payout.assigned_user_id = :pending_customer_user
+					AND LOWER(TRIM(COALESCE(pending_customer_payout.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+					AND LOWER(TRIM(COALESCE(pending_customer_payout.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 					AND (
 						LOWER(TRIM(COALESCE(pending_customer_payout.transaction_status,''))) LIKE 'pending%'
 						OR LOWER(TRIM(COALESCE(pending_customer_payout.approval_status,''))) LIKE 'pending%'
