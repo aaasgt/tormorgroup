@@ -244,11 +244,25 @@ class Model extends Database
     public function str_to_url(string $url):string
     {
 	   $url = str_replace("'", "", $url);
-	   $url = preg_replace('~[^\\pL0-9_]+~u', '-', $url);
+	   $normalized = preg_replace('~[^\\pL0-9_]+~u', '-', $url);
+	   if (is_string($normalized)) {
+		   $url = $normalized;
+	   }
 	   $url = trim($url, "-");
-	   $url = iconv("utf-8", "us-ascii//TRANSLIT", $url);
+	   if (function_exists('iconv')) {
+		   $transliterated = \iconv("utf-8", "us-ascii//TRANSLIT", $url);
+		   if ($transliterated !== false) {
+			   $url = $transliterated;
+		   }
+	   } elseif (function_exists('transliterator_transliterate')) {
+		   $transliterated = \transliterator_transliterate('Any-Latin; Latin-ASCII', $url);
+		   if (is_string($transliterated)) {
+			   $url = $transliterated;
+		   }
+	   }
 	   $url = strtolower($url);
-	   $url = preg_replace('~[^-a-z0-9_]+~', '', $url);
+	   $normalized = preg_replace('~[^-a-z0-9_]+~', '', $url);
+	   $url = is_string($normalized) ? $normalized : '';
 
 	   return $url;
 	}

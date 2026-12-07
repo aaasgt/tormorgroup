@@ -6,12 +6,6 @@
 
 	$deno = new \Agencybankings\Deno;
 
-	// Debug logging: capture raw and processed request data for online diagnostics
-	$__rawPost = $_POST ?? [];
-	$__rawInput = @file_get_contents('php://input');
-	error_log('AGENCY ADD RAW_POST: ' . json_encode($__rawPost));
-	error_log('AGENCY ADD RAW_INPUT: ' . (is_string($__rawInput) ? $__rawInput : '')); 
-
 	$postdata = $req->post();
 	$postdata['transaction_image'] = $postdata['transaction_image'] ?? '';
 
@@ -37,7 +31,6 @@
 	if (!empty($uploadedImage)) {
 		$postdata['transaction_image'] = $uploadedImage;
 	}
-	error_log('AGENCY ADD POSTDATA: ' . json_encode($postdata));
 	$currencyDetails = $postdata['denos'] ?? '[]';
 	$currencyArray = json_decode($currencyDetails, true);
 	if(!is_array($currencyArray)){
