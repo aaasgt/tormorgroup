@@ -1255,27 +1255,135 @@ CSS;
 
 		if ($format === 'pdf') {
 			$org = $getOrg();
-			$html = $orgHeaderHtml($org);
-			$html .= '<h2 style="margin:0">Cashpickup Export</h2>';
-			$html .= '<div style="font-size:11px;color:#666">Record #' . $escape($receive->id ?? '') . ' • Generated: ' . $escape(date('Y-m-d H:i:s')) . '</div>';
-			$html .= '<h3 style="margin-top:12px">Summary</h3>';
-			$html .= '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-size:10px">';
-			foreach ($summaryRows as $sr) {
-				$html .= '<tr><th style="background:#f2f2f2;width:30%">' . $escape($sr[0]) . '</th><td>' . $escape($sr[1]) . '</td></tr>';
+			$totalRequested = array_sum(array_map(static fn($p) => (float)($p->amount_requested ?? 0), $payouts));
+			$totalPaidOut = array_sum(array_map(static fn($p) => (float)($p->amount_paid_out ?? 0), $payouts));
+			$totalCharges = array_sum(array_map(static fn($p) => (float)($p->pickup_charge ?? 0), $payouts));
+			$approvalStatus = trim((string)($receive->approval_status ?? ''));
+			$transactionStatus = trim((string)($receive->transaction_status ?? ''));
+			$logoDataUri = '';
+			foreach ([
+				defined('APP_LOGO2') ? (string)APP_LOGO2 : '',
+				defined('APP_LOGO') ? (string)APP_LOGO : '',
+				(string)($org['logo'] ?? ''),
+			] as $logoSource) {
+				$logoDataUri = app_pdf_image_data_uri($logoSource);
+				if ($logoDataUri !== '') {
+					break;
+				}
 			}
-			$html .= '</table>';
-			$html .= '<h3 style="margin-top:12px">Payouts</h3>';
-			$html .= '<table width="100%" border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-size:10px">';
-			$html .= '<thead><tr>';
-			foreach ($pHeaders as $h) { $html .= '<th style="background:#f2f2f2">' . $escape($h) . '</th>'; }
-			$html .= '</tr></thead><tbody>';
-			foreach ($pRows as $pr) {
-				$html .= '<tr>';
-				foreach ($pr as $c) { $html .= '<td>' . $escape($c) . '</td>'; }
-				$html .= '</tr>';
+
+			$pdfStyles = '
+				@page { size: A4 landscape; margin: 12mm 12mm 17mm; }
+				body { margin: 0; color: #1d2b40; font-family: "DejaVu Sans", sans-serif; font-size: 8pt; }
+				.cashpickup-report { width: 100%; }
+				.report-hero { width: 100%; margin-bottom: 12px; border-collapse: collapse; background: #16344a; color: #fff; }
+				.report-hero td { padding: 14px 16px; vertical-align: middle; }
+				.report-brand { width: 68%; }
+				.report-logo { display: inline-block; max-width: 105px; max-height: 42px; margin-right: 14px; vertical-align: middle; }
+				.report-org { display: inline-block; vertical-align: middle; }
+				.report-org-name { color: #fff; font-size: 15pt; font-weight: bold; }
+				.report-org-detail { margin-top: 3px; color: #d7e5e9; font-size: 7pt; }
+				.report-heading { color: #b7d8d0; font-size: 7pt; font-weight: bold; letter-spacing: 1px; text-align: right; text-transform: uppercase; }
+				.report-title { margin-top: 4px; color: #fff; font-size: 16pt; font-weight: bold; text-align: right; }
+				.report-meta { margin: 0 0 11px; color: #5b6b7c; font-size: 7pt; }
+				.report-meta strong { color: #1d2b40; }
+				.report-section { margin: 11px 0 5px; color: #1d2b40; font-size: 10pt; font-weight: bold; }
+				.report-summary { width: 100%; margin: 0 0 10px; border-collapse: separate; border-spacing: 5px 0; table-layout: fixed; }
+				.report-summary td { width: 25%; padding: 0; vertical-align: top; }
+				.report-summary-card { min-height: 45px; padding: 8px; border: 1px solid #d7e0e9; border-top: 3px solid #16834a; background: #f3f6fa; }
+				.report-summary td:nth-child(2) .report-summary-card { border-top-color: #3184cf; }
+				.report-summary td:nth-child(3) .report-summary-card { border-top-color: #16834a; }
+				.report-summary td:nth-child(4) .report-summary-card { border-top-color: #7956bd; }
+				.report-summary-label { display: block; margin-bottom: 5px; color: #5b6b7c; font-size: 6.5pt; font-weight: bold; text-transform: uppercase; }
+				.report-summary-value { color: #1d2b40; font-size: 11pt; font-weight: bold; }
+				.report-details { width: 100%; border-collapse: collapse; }
+				.report-details th, .report-details td { padding: 6px 8px; border: 1px solid #d7e0e9; text-align: left; vertical-align: top; }
+				.report-details th { width: 13%; background: #e9eff5; color: #46596c; font-size: 6.5pt; text-transform: uppercase; }
+				.report-details td { width: 37%; color: #1d2b40; font-size: 7.5pt; overflow-wrap: anywhere; }
+				.report-payouts { width: 100%; border-collapse: collapse; table-layout: fixed; color: #1d2b40; font-size: 7pt; }
+				.report-payouts thead { display: table-header-group; }
+				.report-payouts th { padding: 7px 5px; border: 1px solid #ccd6e0; background: #e9eff5; color: #46596c; font-size: 6.3pt; text-align: left; text-transform: uppercase; }
+				.report-payouts td { padding: 6px 5px; border: 1px solid #d7e0e9; color: #1d2b40; vertical-align: top; overflow-wrap: anywhere; }
+				.report-payouts tbody tr:nth-child(even) { background: #f7f9fb; }
+				.report-payouts tbody tr { page-break-inside: avoid; }
+				.report-payouts .number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+				.report-empty { padding: 14px; border: 1px solid #d7e0e9; background: #f7f9fb; color: #5b6b7c; text-align: center; }
+				.report-footer { position: fixed; right: 0; bottom: -10mm; left: 0; padding-top: 5px; border-top: 1px solid #d7e0e9; color: #5b6b7c; font-size: 6.5pt; }
+				.report-page:before { content: counter(page); }
+				.report-pages:before { content: counter(pages); }
+			';
+			$html = '<!doctype html><html><head><meta charset="UTF-8"><style>' . $pdfStyles . '</style></head><body><div class="cashpickup-report">';
+			$html .= '<table class="report-hero"><tr><td class="report-brand">';
+			if ($logoDataUri !== '') {
+				$html .= '<img class="report-logo" src="' . $escape($logoDataUri) . '" alt="">';
 			}
-			$html .= '</tbody></table>';
-			$sendPdf('cashpickup_' . ($receive->id ?? 'record') . '_' . $stamp . '.pdf', 'Cashpickup Export', $html);
+			$html .= '<div class="report-org"><div class="report-org-name">' . $escape((string)($org['name'] ?? '')) . '</div>';
+			if (trim((string)($org['title'] ?? '')) !== '') {
+				$html .= '<div class="report-org-detail">' . $escape((string)$org['title']) . '</div>';
+			}
+			$orgContacts = [];
+			if (trim((string)($org['phone'] ?? '')) !== '') $orgContacts[] = 'Office: ' . $escape((string)$org['phone']);
+			if (trim((string)($org['alt_phone'] ?? '')) !== '') $orgContacts[] = 'CEO: ' . $escape((string)$org['alt_phone']);
+			if ($orgContacts) {
+				$html .= '<div class="report-org-detail">' . implode(' &nbsp;|&nbsp; ', $orgContacts) . '</div>';
+			}
+			$html .= '</div></td><td><div class="report-heading">Cash Pickup · Transaction Report</div><div class="report-title">Record #' . $escape($receive->id ?? '') . '</div></td></tr></table>';
+			$html .= '<div class="report-meta">Generated ' . $escape(date('Y-m-d H:i:s')) . ' &nbsp; · &nbsp; ';
+			$html .= 'Approval: <strong>' . $escape($approvalStatus !== '' ? ucfirst($approvalStatus) : 'Not set') . '</strong>';
+			$html .= ' &nbsp; · &nbsp; Transaction: <strong>' . $escape($transactionStatus !== '' ? $transactionStatus : 'Not set') . '</strong></div>';
+
+			$summaryCards = [
+				['Amount involved', number_format((float)($receive->amount_involved ?? 0), 2)],
+				['Payout requested', number_format($totalRequested, 2)],
+				['Total paid out', number_format($totalPaidOut, 2)],
+				['Payout charges', number_format($totalCharges, 2)],
+			];
+			$html .= '<table class="report-summary"><tr>';
+			foreach ($summaryCards as [$label, $value]) {
+				$html .= '<td><div class="report-summary-card"><span class="report-summary-label">' . $escape($label) . '</span><strong class="report-summary-value">GHS ' . $escape($value) . '</strong></div></td>';
+			}
+			$html .= '</tr></table>';
+			$html .= '<div class="report-section">Transaction details</div><table class="report-details">';
+			$details = $summaryRows;
+			$details[] = ['Approval Status', $approvalStatus !== '' ? ucfirst($approvalStatus) : 'Not set'];
+			$details[] = ['Transaction Status', $transactionStatus !== '' ? $transactionStatus : 'Not set'];
+			for ($i = 0; $i < count($details); $i += 2) {
+				$left = $details[$i];
+				$right = $details[$i + 1] ?? ['', ''];
+				$html .= '<tr><th>' . $escape($left[0]) . '</th><td>' . $escape($left[1]) . '</td><th>' . $escape($right[0]) . '</th><td>' . $escape($right[1]) . '</td></tr>';
+			}
+			$html .= '</table><div class="report-section">Payout history <span style="color:#5b6b7c;font-size:7pt;font-weight:normal">(' . count($payouts) . ' records)</span></div>';
+			if (!$payouts) {
+				$html .= '<div class="report-empty">No payout records have been recorded for this transaction.</div>';
+			} else {
+				$html .= '<table class="report-payouts"><thead><tr>';
+				foreach ($pHeaders as $header) {
+					$html .= '<th>' . $escape($header) . '</th>';
+				}
+				$html .= '</tr></thead><tbody>';
+				foreach ($payouts as $payout) {
+					$values = [
+						(string)($payout->id ?? ''),
+						(string)($payout->date_created ?? ''),
+						number_format((float)($payout->amount_requested ?? 0), 2, '.', ''),
+						number_format((float)($payout->pickup_charge ?? 0), 2, '.', ''),
+						number_format((float)($payout->amount_paid_out ?? 0), 2, '.', ''),
+						(string)($payout->payment_method ?? ''),
+						(string)($payout->payout_channel ?? ''),
+						(string)($payout->confirmed_by ?? ''),
+						(string)($payout->approval_status ?? ''),
+					];
+					$html .= '<tr>';
+					foreach ($values as $index => $value) {
+						$cellClass = in_array($index, [2, 3, 4], true) ? ' class="number"' : '';
+						$html .= '<td' . $cellClass . '>' . $escape($value) . '</td>';
+					}
+					$html .= '</tr>';
+				}
+				$html .= '</tbody></table>';
+			}
+			$html .= '</div><div class="report-footer">Cash Pickup transaction record &nbsp; · &nbsp; Page <span class="report-page"></span> of <span class="report-pages"></span></div></body></html>';
+			$sendPdf('cashpickup_' . ($receive->id ?? 'record') . '_' . $stamp . '.pdf', 'Cashpickup Transaction Report', $html, 'landscape');
 		}
 
 		if ($format === 'csv') {

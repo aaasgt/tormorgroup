@@ -965,6 +965,7 @@
 	.cashpickup-timeline__card:hover{transform:translateY(-1px);box-shadow:0 .5rem 1.2rem rgba(15,23,42,.1)}
 	.cashpickup-timeline__detail{overflow-wrap:anywhere}
 	.cashpickup-timeline__meta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.35rem .8rem;margin-top:.65rem}
+	.cashpickup-timeline__badge--neutral,.cashpickup-timeline__count-badge{border:1px solid var(--bs-border-color)!important;background:var(--bs-secondary-bg)!important;color:var(--bs-secondary-color)!important}
 	@media(max-width:575.98px){.cashpickup-timeline__step{padding-left:2.25rem}.cashpickup-timeline__step::before{left:.68rem}.cashpickup-timeline__marker{left:0}.cashpickup-timeline__card{padding:.75rem}}
 	.cashpickup-payout-view-modal .modal-footer{padding:.85rem 1.35rem;background:#fff}
 	.cashpickup-modal-loading{display:grid;min-height:280px;place-items:center}
@@ -1712,7 +1713,7 @@
 							? 'Track this receive record through its approval decision. Payouts have separate records and timelines.'
 							: 'Track this standalone payout from submission through its approval decision.'?></div>
 					</div>
-					<span class="badge rounded-pill text-bg-light border"><?=count($approvalTimeline)?> workflow step<?=count($approvalTimeline) === 1 ? '' : 's'?></span>
+					<span class="badge rounded-pill cashpickup-timeline__count-badge"><?=count($approvalTimeline)?> workflow step<?=count($approvalTimeline) === 1 ? '' : 's'?></span>
 				</div>
 				<?php if($approvalTimelineError !== ''): ?>
 					<div class="alert alert-warning py-2 small" role="status"><?=esc($approvalTimelineError)?></div>
@@ -1729,7 +1730,7 @@
 								'pending' => 'text-bg-warning text-dark',
 								'denied' => 'text-bg-danger',
 								'cancelled', 'deleted' => 'text-bg-secondary',
-								default => 'text-bg-light border text-body-secondary',
+								default => 'cashpickup-timeline__badge--neutral',
 							};
 							$timelineIconClass = match ($timelineStatus) {
 								'complete' => 'fa-check',

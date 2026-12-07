@@ -624,11 +624,8 @@
 				$insertError = $th->getMessage();
 				error_log('AGENCYBANKING INSERT FAILED: ' . $insertError);
 				$message = 'Failed to save agency banking transaction.';
-				if ($insertError) {
-					$message .= ' Details: ' . $insertError;
-				}
-				message_fail($message);
-				redirect($admin_route.'/'.$plugin_route);
+				$agencybanking->errors['transaction_type'] = $message;
+				set_value('errors', array_merge($agencybanking->errors, $req->upload_errors));
 				return;
 			}
 
