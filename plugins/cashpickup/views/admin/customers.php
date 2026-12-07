@@ -820,8 +820,7 @@ else:
 			}
 
 			foreach ($pendingTaskSummaries[$customerId] ?? [] as $pendingTask) {
-				$isAssignedApprover = $canReviewCustomers
-					&& (int)($pendingTask['approver_id'] ?? 0) > 0
+				$isAssignedApprover = (int)($pendingTask['approver_id'] ?? 0) > 0
 					&& (int)$pendingTask['approver_id'] === $sessionUserId;
 				$isAssignedUser = (int)($pendingTask['user_id'] ?? 0) === $sessionUserId;
 				if (!$canReviewCustomers && !$isAssignedApprover && !$isAssignedUser) {
@@ -836,6 +835,12 @@ else:
 					&& empty($pendingTask['has_pending_payout'])
 					&& $isAssignedUser
 					&& $canWithdrawCustomerPayout;
+				$approvalAssigneeId = (int)($pendingTask['approver_id'] ?? 0);
+				$canApprovePendingTransaction = $canApproveTransactions
+					&& !$isCreditPayout
+					&& ($approvalAssigneeId > 0
+						? $approvalAssigneeId === $sessionUserId
+						: !empty($pendingTask['is_management_review']));
 				$items[] = [
 					'task' => $canPayCreditPayout
 						? 'Credit payout GH₵ ' . number_format($amount, 2) . ' is ready for you to pay.'
@@ -847,6 +852,7 @@ else:
 								. (!empty($pendingTask['is_management_review']) ? 'awaiting management review.' : 'pending.')),
 					'assignee' => $isAssignedApprover ? 'Management review' : $pendingTask['name'],
 					'approver' => (string)($pendingTask['approver'] ?? ''),
+					'approver_id' => $approvalAssigneeId,
 					'user_id' => (int)$pendingTask['user_id'],
 					'action' => $isCreditPayout
 						? ($canPayCreditPayout ? 'pay_credit' : 'status_only')
@@ -856,10 +862,8 @@ else:
 						|| ($canApproveTransactions
 							&& (int)($pendingTask['approver_id'] ?? 0) <= 0
 							&& !empty($pendingTask['is_management_review'])),
-					'can_approve' => $canApproveTransactions
-						&& ($isAssignedApprover
-							|| ((int)($pendingTask['approver_id'] ?? 0) <= 0
-								&& !empty($pendingTask['is_management_review']))),
+					'can_approve' => $canApprovePendingTransaction,
+					'can_reject' => $canApprovePendingTransaction,
 					'transaction_id' => (int)$pendingTask['id'],
 				];
 			}
@@ -1054,7 +1058,15 @@ else:
 							&& !empty($item['can_review'])
 							&& (int)($item['transaction_id'] ?? 0) > 0): ?>
 							<?php $transactionId = (int)$item['transaction_id']; ?>
-							<?php if(!empty($item['can_approve'])): ?>
+							<?php
+								$buttonApproverId = (int)($item['approver_id'] ?? 0);
+								$canShowApproveReject = !empty($item['can_approve'])
+									&& !empty($item['can_reject'])
+									&& ($buttonApproverId > 0
+										? $buttonApproverId === $sessionUserId
+										: true);
+							?>
+							<?php if($canShowApproveReject): ?>
 								<form method="post" action="<?=ROOT?>/<?=$admin_route?>/<?=$plugin_route?>/approve/<?=$transactionId?>" class="d-inline">
 									<?=csrf()?>
 									<input type="hidden" name="customer_id" value="<?=$customerId?>">

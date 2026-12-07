@@ -162,6 +162,35 @@ add_filter('basic-admin_before_admin_links',function($links){
 		$customerJoin = $hasCustomerTable
 			? 'LEFT JOIN cashpickup_customers cc ON cc.id = r.customer_id'
 			: '';
+		if ($hasCustomerTable) {
+			require_once __DIR__ . '/helpers/customer-ledger.php';
+		}
+		$counterBalanceDeltaSql = $hasCustomerTable
+			? \CashpickupLedger\statement_delta_sql('cp_balance')
+			: '0';
+		$negativeCustomerBalanceExistsSql = function(string $alias, string $idColumn = 'customer_id') use ($hasCustomerTable, $counterBalanceDeltaSql): string {
+			if (!$hasCustomerTable) {
+				return '0=1';
+			}
+			return "EXISTS (
+				SELECT 1
+				FROM cashpickup_customers counter_customer
+				LEFT JOIN (
+					SELECT cp_balance.customer_id,
+						COALESCE(SUM({$counterBalanceDeltaSql}),0) AS cash_balance
+					FROM (
+						SELECT DISTINCT id, customer_id, transaction_side, credit_mode, transaction_status,
+							confirmed_by, amount_involved, amount_paid_out, approval_status, pickup_charge
+						FROM cashpickups
+						WHERE deleted IS NULL OR deleted = 0
+					) cp_balance
+					GROUP BY cp_balance.customer_id
+				) counter_balance ON counter_balance.customer_id = counter_customer.id
+				WHERE counter_customer.deleted = 0
+				AND counter_customer.id = {$alias}.{$idColumn}
+				AND COALESCE(counter_balance.cash_balance,0) < -0.00001
+			)";
+		};
 		$customerApprovalCondition = '';
 		if ($hasCustomerTable) {
 			$customerApprovalCondition = $cashPickupCanApprove
@@ -269,6 +298,7 @@ add_filter('basic-admin_before_admin_links',function($links){
 			 AND LOWER(r.transaction_side) = 'receive'
 			 AND LOWER(TRIM(COALESCE(r.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 			 AND LOWER(TRIM(COALESCE(r.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
+			 AND NOT ({$negativeCustomerBalanceExistsSql('r')})
 			 AND (
 				({$pendingReceiveReviewCondition})
 				{$customerApprovalCondition}
@@ -286,14 +316,15 @@ add_filter('basic-admin_before_admin_links',function($links){
 
 		if ($cashPickupCanApprove) {
 			$managementReviewRows = $db->query(
-				"SELECT COUNT(DISTINCT id) AS c
-				 FROM cashpickups
+				"SELECT COUNT(DISTINCT cp_nav.id) AS c
+				 FROM cashpickups cp_nav
 				 WHERE (deleted IS NULL OR deleted = 0)
 				 AND LOWER(TRIM(COALESCE(transaction_side,''))) = 'pay'
 				 AND LOWER(TRIM(COALESCE(approval_status,''))) IN ('pending','draft')
 				 AND LOWER(TRIM(COALESCE(approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 				 AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 				 AND (receive_id IS NULL OR receive_id = 0)
+				 AND NOT ({$negativeCustomerBalanceExistsSql('cp_nav')})
 				 AND (approval_assigned_to = :management_review_user
 					OR COALESCE(approval_assigned_to,0) <= 0)
 				 AND LOWER(TRIM(COALESCE(transaction_status,''))) NOT LIKE 'cancel%'",
@@ -347,6 +378,7 @@ add_filter('basic-admin_before_admin_links',function($links){
 					) p ON p.receive_id = r.id
 					WHERE r.deleted = 0
 					AND LOWER(r.transaction_side) = 'receive'
+					AND NOT ({$negativeCustomerBalanceExistsSql('r')})
 					AND LOWER(TRIM(COALESCE(r.approval_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 					AND LOWER(TRIM(COALESCE(r.transaction_status,''))) NOT IN ('cancelled','canceled','denied','rejected')
 					AND (
@@ -543,6 +575,7 @@ add_filter('basic-admin_before_admin_links',function($links){
 						 FROM cashpickup_customers c
 						 WHERE c.deleted = 0
 						 AND LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft')
+						 AND NOT ({$negativeCustomerBalanceExistsSql('c', 'id')})
 						 AND c.approval_assigned_to = :pending_customer_approver
 						 AND NOT EXISTS (
 							SELECT 1
