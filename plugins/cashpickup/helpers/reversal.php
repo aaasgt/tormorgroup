@@ -41,11 +41,14 @@ function reverse_approved_cashdrawer_effects(Database $db, object $row, int $act
 	$approvalStatus = strtolower(trim((string)($row->approval_status ?? '')));
 	$transactionStatus = strtolower(trim((string)($row->transaction_status ?? '')));
 	$isCancelled = preg_match('/cancelled|canceled/i', $approvalStatus . ' ' . $transactionStatus) === 1;
-	$isApproved = $approvalStatus === 'approved' || $transactionStatus === 'approved';
+	$source = strtolower(trim((string)($row->source ?? '')));
+	$isPendingCustomerWithdrawal = $source === 'customer_withdrawal'
+		&& in_array($approvalStatus, ['pending', 'draft'], true);
+	$isApproved = !$isPendingCustomerWithdrawal
+		&& ($approvalStatus === 'approved' || $transactionStatus === 'approved');
 	$id = (int)($row->id ?? 0);
 	$drawerUserId = (int)($row->created_by ?? 0);
 	$side = strtolower(trim((string)($row->transaction_side ?? '')));
-	$source = strtolower(trim((string)($row->source ?? '')));
 	$paymentMethod = strtolower(trim((string)($row->payment_method ?? '')));
 
 	if ($id <= 0) {

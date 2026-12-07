@@ -206,6 +206,9 @@ else:
 		) cp_balance
 		GROUP BY cp_balance.customer_id
 	) customer_balance ON customer_balance.customer_id = c.id";
+	if ($isMomoAgent && $activeTab === 'customers') {
+		$conditions[] = 'COALESCE(customer_balance.cash_balance,0) >= -0.00001';
+	}
 	if ($activeTab === 'new') {
 		$conditions[] = "LOWER(COALESCE(c.approval_status,'approved')) IN ('pending','draft')";
 		if ($isMomoAgent) {
