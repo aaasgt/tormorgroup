@@ -17,10 +17,12 @@ date_default_timezone_set('Africa/Accra');
 $cashpickup = new \Cashpickups\Cashpickup;
 
 $postdata = $req->post();
-
-$postdata['idcard_photo'] = $postdata['idcard_photo'] ?? '';
-$postdata['customer_photo'] = $postdata['customer_photo'] ?? '';
-$postdata['receive_proof_photo'] = $postdata['receive_proof_photo'] ?? '';
+$imageFields = ['idcard_photo', 'customer_photo', 'receive_proof_photo'];
+foreach ($imageFields as $field) {
+	$retainedField = '_retained_' . $field;
+	$postdata[$field] = trim((string)($postdata[$retainedField] ?? ''));
+	unset($postdata[$retainedField]);
+}
 set_value($postdata);
 
 try {
@@ -47,19 +49,50 @@ try {
 
 $req->upload_folder = 'uploads/cashpickup';
 
+$uploadValidationErrors = [];
+$cashpickupUploadRoot = realpath(ROOTPATH . 'uploads/cashpickup');
+foreach ($imageFields as $field) {
+	$retainedPath = trim((string)($postdata[$field] ?? ''));
+	if ($retainedPath === '') {
+		continue;
+	}
+
+	$normalizedPath = str_replace('\\', '/', $retainedPath);
+	$absolutePath = realpath(ROOTPATH . $normalizedPath);
+	if (strpos($normalizedPath, 'uploads/cashpickup/') !== 0
+		|| $cashpickupUploadRoot === false
+		|| $absolutePath === false
+		|| !is_file($absolutePath)
+		|| strpos($absolutePath, $cashpickupUploadRoot . DIRECTORY_SEPARATOR) !== 0) {
+		$postdata[$field] = '';
+		$uploadValidationErrors[$field] = 'This image could not be retained. Please upload it again.';
+	}
+}
+if (!empty($uploadValidationErrors)) {
+	set_value($postdata);
+	set_value('errors', array_merge($cashpickup->errors, $uploadValidationErrors));
+	return;
+}
+
 // Validate image size (max 1MB) before upload
 $maxFileSize = 1 * 1024 * 1024;
-$imageFields = ['idcard_photo', 'customer_photo', 'receive_proof_photo'];
 foreach ($imageFields as $field) {
-	if (!empty($_FILES[$field]['tmp_name'])) {
-		$fileSize = (int)($_FILES[$field]['size'] ?? 0);
-		if ($fileSize > $maxFileSize) {
-			$maxFileSizeMB = round($maxFileSize / (1024 * 1024), 0);
-			$cashpickup->errors[$field] = "Image size exceeds {$maxFileSizeMB}MB limit. Please upload a smaller image.";
-			set_value('errors', array_merge($cashpickup->errors, $req->upload_errors));
-			return;
-		}
+	$file = $_FILES[$field] ?? [];
+	$uploadError = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+	if ($uploadError === UPLOAD_ERR_NO_FILE) {
+		continue;
 	}
+
+	if (in_array($uploadError, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
+		|| ($uploadError === UPLOAD_ERR_OK && (int)($file['size'] ?? 0) > $maxFileSize)) {
+		$uploadValidationErrors[$field] = 'Image size exceeds the 1MB limit. Please upload a smaller image.';
+	} elseif ($uploadError !== UPLOAD_ERR_OK) {
+		$uploadValidationErrors[$field] = 'Image upload failed. Please try uploading the image again.';
+	}
+}
+if (!empty($uploadValidationErrors)) {
+	set_value('errors', array_merge($cashpickup->errors, $uploadValidationErrors, $req->upload_errors));
+	return;
 }
 
 $uploadedIdCard = $req->upload_files('idcard_photo');

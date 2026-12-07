@@ -138,6 +138,16 @@
 	</style>
 
 	<?php
+		$cashpickupPhotoPaths = [];
+		foreach (['idcard_photo', 'customer_photo', 'receive_proof_photo'] as $photoField) {
+			$postedPhotoPath = old_value($photoField);
+			$storedPhotoPath = get_value($photoField);
+			$cashpickupPhotoPaths[$photoField] = trim(
+				$postedPhotoPath !== ''
+					? $postedPhotoPath
+					: (is_string($storedPhotoPath) ? $storedPhotoPath : '')
+			);
+		}
 		require_once plugin_path('helpers/permissions.php');
 		$addFormSession = get_session();
 		$isOperationsManager = false;
@@ -496,12 +506,12 @@
 					<label for="idcard_photo" class="form-label" id="idcardPhotoLabel">ID Card Photo</label>
 					<div class="mt-2" id="idcardPhotoPreviewWrap">
 						<div class="transaction-preview-card" id="idcardPhotoPreviewCard" role="button" tabindex="0">
-							<div class="transaction-preview-placeholder" id="idcardPhotoPreviewPlaceholder" style="display:<?=!empty(old_value('idcard_photo')) ? 'none' : 'flex'?>;">
+							<div class="transaction-preview-placeholder" id="idcardPhotoPreviewPlaceholder" style="display:<?=!empty($cashpickupPhotoPaths['idcard_photo']) ? 'none' : 'flex'?>;">
 								<i class="fa-solid fa-cloud-arrow-up" style="font-size:1.4rem;"></i>
 								<div class="title" id="idcardPhotoPlaceholderTitle">Upload ID card photo</div>
 								<div class="hint">Tap to choose an image</div>
 							</div>
-							<img id="idcardPhotoPreview" src="<?=!empty(old_value('idcard_photo')) ? (ROOT . '/' . esc(old_value('idcard_photo'))) : ''?>" alt="ID card photo" style="display:<?=!empty(old_value('idcard_photo')) ? 'block' : 'none'?>;">
+							<img id="idcardPhotoPreview" src="<?=!empty($cashpickupPhotoPaths['idcard_photo']) ? (ROOT . '/' . esc($cashpickupPhotoPaths['idcard_photo'])) : ''?>" alt="ID card photo" style="display:<?=!empty($cashpickupPhotoPaths['idcard_photo']) ? 'block' : 'none'?>;">
 							<div class="transaction-preview-overlay">
 								<span class="transaction-preview-badge"><i class="fa-solid fa-camera"></i> Change</span>
 							</div>
@@ -509,6 +519,7 @@
 						<small class="text-muted d-block mt-1 text-center">Tap the preview to change the image</small>
 					</div>
 					<small class="text-danger js-idcard-photo-error text-center d-block"><?=(string)($errors['idcard_photo'] ?? '')?></small>
+					<input type="hidden" name="_retained_idcard_photo" value="<?=esc($cashpickupPhotoPaths['idcard_photo'])?>">
 					<input name="idcard_photo" type="file" class="visually-hidden-file" id="idcard_photo" accept="image/*">
 				</div>
 
@@ -516,12 +527,12 @@
 					<label for="customer_photo" class="form-label" id="customerPhotoLabel">Customer Photo</label>
 					<div class="mt-2" id="customerPhotoPreviewWrap">
 						<div class="transaction-preview-card" id="customerPhotoPreviewCard" role="button" tabindex="0">
-							<div class="transaction-preview-placeholder" id="customerPhotoPreviewPlaceholder" style="display:<?=!empty(old_value('customer_photo')) ? 'none' : 'flex'?>;">
+							<div class="transaction-preview-placeholder" id="customerPhotoPreviewPlaceholder" style="display:<?=!empty($cashpickupPhotoPaths['customer_photo']) ? 'none' : 'flex'?>;">
 								<i class="fa-solid fa-cloud-arrow-up" style="font-size:1.4rem;"></i>
 								<div class="title" id="customerPhotoPlaceholderTitle">Upload customer photo</div>
 								<div class="hint">Tap to choose an image</div>
 							</div>
-							<img id="customerPhotoPreview" src="<?=!empty(old_value('customer_photo')) ? (ROOT . '/' . esc(old_value('customer_photo'))) : ''?>" alt="Customer photo" style="display:<?=!empty(old_value('customer_photo')) ? 'block' : 'none'?>;">
+							<img id="customerPhotoPreview" src="<?=!empty($cashpickupPhotoPaths['customer_photo']) ? (ROOT . '/' . esc($cashpickupPhotoPaths['customer_photo'])) : ''?>" alt="Customer photo" style="display:<?=!empty($cashpickupPhotoPaths['customer_photo']) ? 'block' : 'none'?>;">
 							<div class="transaction-preview-overlay">
 								<span class="transaction-preview-badge"><i class="fa-solid fa-camera"></i> Change</span>
 							</div>
@@ -529,6 +540,7 @@
 						<small class="text-muted d-block mt-1 text-center">Tap the preview to change the image</small>
 					</div>
 					<small class="text-danger js-customer-photo-error text-center d-block"><?=(string)($errors['customer_photo'] ?? '')?></small>
+					<input type="hidden" name="_retained_customer_photo" id="retainedCustomerPhotoPath" value="<?=esc($cashpickupPhotoPaths['customer_photo'])?>">
 					<input name="customer_photo" type="file" class="visually-hidden-file" id="customer_photo" accept="image/*">
 				</div>
 
@@ -536,12 +548,12 @@
 					<label for="receive_proof_photo" class="form-label">Cash received proof photo</label>
 					<div class="mt-2" id="receiveProofPhotoPreviewWrap">
 						<div class="transaction-preview-card" id="receiveProofPhotoPreviewCard" role="button" tabindex="0">
-							<div class="transaction-preview-placeholder" id="receiveProofPhotoPreviewPlaceholder" style="display:<?=!empty(old_value('receive_proof_photo')) ? 'none' : 'flex'?>;">
+							<div class="transaction-preview-placeholder" id="receiveProofPhotoPreviewPlaceholder" style="display:<?=!empty($cashpickupPhotoPaths['receive_proof_photo']) ? 'none' : 'flex'?>;">
 								<i class="fa-solid fa-cloud-arrow-up" style="font-size:1.4rem;"></i>
 								<div class="title">Upload cash received proof photo</div>
 								<div class="hint">Tap to choose an image</div>
 							</div>
-							<img id="receiveProofPhotoPreview" src="<?=!empty(old_value('receive_proof_photo')) ? (ROOT . '/' . esc(old_value('receive_proof_photo'))) : ''?>" alt="Cash received proof photo" style="display:<?=!empty(old_value('receive_proof_photo')) ? 'block' : 'none'?>;">
+							<img id="receiveProofPhotoPreview" src="<?=!empty($cashpickupPhotoPaths['receive_proof_photo']) ? (ROOT . '/' . esc($cashpickupPhotoPaths['receive_proof_photo'])) : ''?>" alt="Cash received proof photo" style="display:<?=!empty($cashpickupPhotoPaths['receive_proof_photo']) ? 'block' : 'none'?>;">
 							<div class="transaction-preview-overlay">
 								<span class="transaction-preview-badge"><i class="fa-solid fa-camera"></i> Change</span>
 							</div>
@@ -549,6 +561,7 @@
 						<small class="text-muted d-block mt-1 text-center">Tap the preview to change the image</small>
 					</div>
 					<small class="text-danger js-receive-proof-photo-error text-center d-block"><?=(string)($errors['receive_proof_photo'] ?? '')?></small>
+					<input type="hidden" name="_retained_receive_proof_photo" value="<?=esc($cashpickupPhotoPaths['receive_proof_photo'])?>">
 					<input name="receive_proof_photo" type="file" class="visually-hidden-file" id="receive_proof_photo" accept="image/*">
 				</div>
 			</div>
@@ -793,6 +806,7 @@
 			const customerPhotoPlaceholderTitle = document.getElementById('customerPhotoPlaceholderTitle');
 			const idcardPhotoInput = document.getElementById('idcard_photo');
 			const customerPhotoInput = document.getElementById('customer_photo');
+			const customerPhotoPathInput = document.getElementById('retainedCustomerPhotoPath');
 			const receiveProofPhotoInput = document.getElementById('receive_proof_photo');
 			const idcardPhotoPreview = document.getElementById('idcardPhotoPreview');
 			const customerPhotoPreview = document.getElementById('customerPhotoPreview');
@@ -845,12 +859,13 @@
 				return src !== '';
 			}
 
-			function clearUploadCard(inputEl, previewEl, placeholderEl, errorEl){
+			function clearUploadCard(inputEl, previewEl, placeholderEl, errorEl, retainedPathEl){
 				if (inputEl) inputEl.value = '';
 				if (previewEl) previewEl.src = '';
 				if (placeholderEl) placeholderEl.style.display = 'flex';
 				if (previewEl) previewEl.style.display = 'none';
 				if (errorEl) errorEl.textContent = '';
+				if (retainedPathEl) retainedPathEl.value = '';
 			}
 
 			function syncPayoutReceiptUi(){
@@ -866,7 +881,8 @@
 						customerPhotoInput,
 						customerPhotoPreview,
 						document.getElementById('customerPhotoPreviewPlaceholder'),
-						document.querySelector('.js-customer-photo-error')
+						document.querySelector('.js-customer-photo-error'),
+						customerPhotoPathInput
 					);
 				}
 			}

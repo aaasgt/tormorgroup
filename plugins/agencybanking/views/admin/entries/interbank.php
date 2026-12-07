@@ -184,22 +184,22 @@ $agencyInterbankIsCapped = !empty($agencyInterbankRate->is_capped);
 
   <div class="mb-2 source_bank d-none">
   <label class="form-label">Source bank</label>
-  <input id="source_bank" name="source_bank" type="text" class="form-control">
+  <input id="source_bank" name="source_bank" type="text" class="form-control" value="<?=htmlspecialchars(old_value('source_bank'), ENT_QUOTES, 'UTF-8')?>">
  </div>
 
   <div class="mb-2 sender_phone d-none">
   <label class="form-label">Sender's phone</label>
-  <input id="sender_phone" name="sender_phone" type="text" class="form-control">
+  <input id="sender_phone" name="sender_phone" type="text" class="form-control" value="<?=htmlspecialchars(old_value('sender_phone'), ENT_QUOTES, 'UTF-8')?>">
  </div>
 
   <div class="mb-2 ussd d-none">
   <label class="form-label">USSD used</label>
-  <input id="ussd" name="ussd" type="text" class="form-control">
+  <input id="ussd" name="ussd" type="text" class="form-control" value="<?=htmlspecialchars(old_value('ussd'), ENT_QUOTES, 'UTF-8')?>">
  </div>
 
   <div class="mb-2 cash_source d-none">
   <label class="form-label">Source of funds</label>
-  <input id="cash_source" name="cash_source" type="text" class="form-control">
+  <input id="cash_source" name="cash_source" type="text" class="form-control" value="<?=htmlspecialchars(old_value('cash_source'), ENT_QUOTES, 'UTF-8')?>">
  </div>
 
   <div class="mb-2">
